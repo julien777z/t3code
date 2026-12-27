@@ -26,6 +26,7 @@
     "./openVsxThemes": "./src/openVsxThemes.ts",
     "./sidebarRowLayout": "./src/sidebarRowLayout.ts",
     "./themeCss": "./src/themeCss.ts",
+    "./uiMods": "./src/uiMods.ts",
     "./mobileTheme": "./src/mobileTheme.ts",
     "./themePreview": "./src/themePreview.ts",
     "./textDirection": "./src/textDirection.ts",

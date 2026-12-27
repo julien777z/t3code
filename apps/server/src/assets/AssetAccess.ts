@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/assets";
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentThemeId } from "@t3tools/contracts/server";
+import { UiModId, UiModPage } from "@t3tools/contracts/uiMod";
 import {
   hostPreviewMimeTypeFromExtension,
   isWorkspaceAudioPreviewPath,
@@ -49,6 +50,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
+import { readUiModPage } from "../uiMods.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -192,6 +194,19 @@ const AssetClaimsSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    kind: Schema.Literal("ui-mod-background"),
+    modId: UiModId,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("ui-mod-page"),
+    modId: UiModId,
+    page: UiModPage,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     kind: Schema.Literal("tool-output-image"),
     threadId: ThreadId,
     itemId: TurnItemId,
@@ -230,6 +245,7 @@ export type ResolvedAsset =
       readonly bytes: Uint8Array;
       readonly mimeType: string;
     }
+  | { readonly kind: "ui-mod-page"; readonly html: string }
   | {
       readonly kind: "source-control-media";
       readonly url: string;
@@ -936,6 +952,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = `${input.resource.themeId}-background`;
       break;
     }
+    // Mods go to every client too, so any client may read their images and pages.
+    case "ui-mod-background": {
+      const { modId } = input.resource;
+      claims = { version: 1, kind: "ui-mod-background", modId, expiresAt };
+      fileName = `${modId}-background`;
+      break;
+    }
+    case "ui-mod-page": {
+      const { modId, page } = input.resource;
+      claims = { version: 1, kind: "ui-mod-page", modId, page, expiresAt };
+      fileName = `${modId}-${page}.html`;
+      break;
+    }
     case "native-app-icon": {
       claims = {
         version: 1,
@@ -1104,18 +1133,28 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     return image ? ({ kind: "bytes", ...image } satisfies ResolvedAsset) : null;
   }
 
-  if (claims.kind === "environment-theme-background") {
+  if (claims.kind === "ui-mod-page") {
+    const { uiModsDir } = yield* ServerConfig.ServerConfig;
+    const html = readUiModPage(uiModsDir, claims.modId, claims.page);
+    return html === null ? null : ({ kind: "ui-mod-page", html } satisfies ResolvedAsset);
+  }
+
+  if (claims.kind === "environment-theme-background" || claims.kind === "ui-mod-background") {
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
-    // The themes directory may be a symlink; openMediaFile refuses any path that is not canonical.
-    const themesDir = yield* fileSystem
-      .realPath(config.environmentThemesDir)
+    const [directory, id] =
+      claims.kind === "ui-mod-background"
+        ? [config.uiModsDir, claims.modId]
+        : [config.environmentThemesDir, claims.themeId];
+    // The directory may be a symlink; openMediaFile refuses any path that is not canonical.
+    const realDirectory = yield* fileSystem
+      .realPath(directory)
       .pipe(Effect.orElseSucceed(() => null));
-    const background = themesDir === null ? null : findThemeBackground(themesDir, claims.themeId);
+    const background = realDirectory === null ? null : findThemeBackground(realDirectory, id);
     if (background === null) return null;
     const file = yield* openMediaFile(background.path).pipe(
       Effect.tapError((cause) =>
-        Effect.logError("Failed to open theme background.", { path: background.path, cause }),
+        Effect.logError("Failed to open a published background.", { path: background.path, cause }),
       ),
       Effect.orElseSucceed(() => null),
     );

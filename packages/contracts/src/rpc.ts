@@ -507,6 +507,7 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
+import { UiModDeleteInput, UiModError, UiModSetEnabledInput, UiModSubscription } from "./uiMod.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -727,6 +728,8 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  uiModsSetEnabled: "uiMods.setEnabled",
+  uiModsDelete: "uiMods.delete",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2585,6 +2588,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
     /** Opt-in protects older clients that reject unknown theme event types. */
     environmentThemes: Schema.optional(Schema.Boolean),
+    /** Opt-in for the same reason. Clients that cannot apply CSS ask for mods without it. */
+    uiMods: Schema.optional(UiModSubscription),
     usageLimitSources: Schema.optional(Schema.Boolean),
     hostPressure: Schema.optional(Schema.Boolean),
     /** Advertise client handling before the server offers /usage-limits, or older clients send it as a prompt. */
@@ -2744,6 +2749,16 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   payload: HomeWidgetApplyEditsInput,
   success: HomeWidgetApplyEditsResult,
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsSetEnabledRpc = Rpc.make(WS_METHODS.uiModsSetEnabled, {
+  payload: UiModSetEnabledInput,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsDeleteRpc = Rpc.make(WS_METHODS.uiModsDelete, {
+  payload: UiModDeleteInput,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
 });
 
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
@@ -2919,6 +2934,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsUiModsSetEnabledRpc,
+  WsUiModsDeleteRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

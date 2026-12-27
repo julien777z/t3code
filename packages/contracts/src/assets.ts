@@ -10,6 +10,7 @@ import {
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
 import { EnvironmentThemeId } from "./server.ts";
+import { UiModId, UiModPage } from "./uiMod.ts";
 
 const ASSET_PATH_MAX_LENGTH = 4096;
 
@@ -73,6 +74,8 @@ export const AssetResource = Schema.Union([
   Schema.TaggedStruct("environment-theme-background", {
     themeId: EnvironmentThemeId,
   }),
+  Schema.TaggedStruct("ui-mod-background", { modId: UiModId }),
+  Schema.TaggedStruct("ui-mod-page", { modId: UiModId, page: UiModPage }),
   Schema.TaggedStruct(SOURCE_CONTROL_MEDIA_ASSET, {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),

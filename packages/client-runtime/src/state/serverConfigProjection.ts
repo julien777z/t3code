@@ -20,12 +20,13 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Published themes, usage-limit sources and host pressure are current machine
+ * Published themes, mods, usage-limit sources and host pressure are current machine
  * state, so a cache could restore a set the machine no longer reports.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   if (
     config.environmentThemes === undefined &&
+    config.uiMods === undefined &&
     config.usageLimitSources === undefined &&
     config.hostPressure === undefined
   ) {
@@ -33,6 +34,7 @@ export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
   }
   const {
     environmentThemes: _themes,
+    uiMods: _mods,
     usageLimitSources: _sources,
     hostPressure: _pressure,
     ...rest
@@ -222,6 +224,7 @@ export function applyServerConfigProjection(
       const carriedThemes = Option.isSome(current)
         ? current.value.config.environmentThemes
         : undefined;
+      const carriedMods = Option.isSome(current) ? current.value.config.uiMods : undefined;
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
@@ -238,6 +241,7 @@ export function applyServerConfigProjection(
           event.config.providers,
         ),
         ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
+        ...(carriedMods === undefined ? {} : { uiMods: carriedMods }),
         ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
         ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
       };
@@ -302,6 +306,12 @@ export function applyServerConfigProjection(
           // Kept when empty: undefined means the theme event has not arrived yet.
           environmentThemes: event.payload.themes,
         },
+        latestEvent: event,
+        source: "live",
+      }));
+    case "uiModsUpdated":
+      return Option.map(current, (projection) => ({
+        config: { ...projection.config, uiMods: event.payload.mods },
         latestEvent: event,
         source: "live",
       }));
