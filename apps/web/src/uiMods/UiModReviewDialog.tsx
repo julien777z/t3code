@@ -130,6 +130,14 @@ function ReviewBody(props: {
   return (
     <>
       <DialogPanel>
+        {version?.hasCode ? (
+          <p className="text-sm text-warning-foreground">
+            <T>
+              It runs code on the machine T3 Code runs on, with your access to files and the
+              network. Read the code before you approve.
+            </T>
+          </p>
+        ) : null}
         {(["panel", "strip"] as const).map((page) =>
           version?.[page] ? (
             <section key={page} className="space-y-2">
@@ -148,6 +156,7 @@ function ReviewBody(props: {
                   revision={version.revision}
                   page={page}
                   title={version.name}
+                  hasCode={false}
                 />
               </div>
             </section>

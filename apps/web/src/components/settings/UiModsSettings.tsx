@@ -110,6 +110,7 @@ function UiModRow(props: {
     strip: gt`Strip`,
     styles: gt`Styles`,
     background: gt`Background`,
+    code: gt`Code`,
   };
   const confirmRemove = async () => {
     const message = `${gt`Delete "${{ name }}"?`}\n${gt`This cannot be undone.`}`;

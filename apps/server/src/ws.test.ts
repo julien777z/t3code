@@ -131,6 +131,7 @@ import {
   initialThreadStreamState,
 } from "../../../packages/client-runtime/src/state/threadStream.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as ModHost from "./modHost/ModHost.ts";
 import * as UiMods from "./uiMods.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -442,7 +443,7 @@ const makeLayerConfigSources = () => {
     EventLoopMonitor.layer,
     Keybindings.layer,
     EnvironmentTheme.layer,
-    UiMods.layer,
+    ModHost.layer.pipe(Layer.provideMerge(UiMods.layer)),
     ProviderInstanceRegistry.layerEmpty,
     ExternalLauncher.layer,
     SessionStore.layer,

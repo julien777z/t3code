@@ -3,7 +3,7 @@ import { uiModThreadContext } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
-import { readUiModInsertText, uiModThreadContextMessage } from "@t3tools/shared/uiMods";
+import { readUiModInsertText, uiModHostMessage } from "@t3tools/shared/uiMods";
 import { T, useGT } from "gt-react-native";
 import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
@@ -13,6 +13,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
+import { useUiModCode } from "../../state/ui-mods";
 import { appendComposerDraftText } from "../../state/use-composer-drafts";
 import { HtmlRenderWebView } from "./HtmlRenderWebView";
 
@@ -29,6 +30,7 @@ export function UiModPageView(props: {
   readonly modId: UiModId;
   readonly revision: UiModRevision;
   readonly page: UiModPage;
+  readonly hasCode: boolean;
   readonly title: string;
   readonly onInserted?: () => void;
 }) {
@@ -45,6 +47,12 @@ export function UiModPageView(props: {
   if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [offered, setOffered] = useState<string | null>(null);
+  const { state, answers, handleMessage } = useUiModCode({
+    environmentId: props.environmentId,
+    modId: props.modId,
+    threadId: props.threadRef?.threadId ?? null,
+    hasCode: props.hasCode,
+  });
   const thread = useAtomValue(
     props.threadRef === null
       ? NO_THREAD_ATOM
@@ -88,12 +96,15 @@ export function UiModPageView(props: {
         title={props.title}
         nested
         onLoadError={() => setFailed(true)}
-        hostMessage={
-          thread === null ? null : uiModThreadContextMessage(uiModThreadContext(thread, project))
-        }
+        hostMessage={uiModHostMessage({
+          thread: thread && uiModThreadContext(thread, project),
+          state,
+          answers,
+        })}
         onPageMessage={(message) => {
           const text = readUiModInsertText(message);
           if (text !== undefined) setOffered(text);
+          else handleMessage(message);
         }}
       />
       {offered !== null && composerDraftKey !== null ? (

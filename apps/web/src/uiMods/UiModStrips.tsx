@@ -27,8 +27,8 @@ export function UiModStrips(props: {
       .getState()
       .openUiMod(threadRef, { id: LINKED_UI_MOD_PANEL, title: linkedTitle });
   }, [threadRef, linkedTitle]);
-  const strips = mods.flatMap(({ id, name, revision, strip }) =>
-    strip ? [{ id, name, revision, ...strip }] : [],
+  const strips = mods.flatMap(({ id, name, revision, strip, hasCode }) =>
+    strip ? [{ id, name, revision, hasCode, ...strip }] : [],
   );
   const pending = usePendingUiMods(threadRef);
   if (strips.length === 0 && pending.length === 0) return null;
@@ -38,7 +38,7 @@ export function UiModStrips(props: {
       {pending.map((mod) => (
         <UiModPendingNotice key={mod.id} environmentId={props.environmentId} mod={mod} />
       ))}
-      {strips.map(({ id, name, height, revision, page }) => (
+      {strips.map(({ id, name, height, revision, page, hasCode }) => (
         <div key={id} data-ui-mod-strip={id} className="shrink-0" style={{ height }}>
           <UiModPageFrame
             key={page}
@@ -48,6 +48,7 @@ export function UiModStrips(props: {
             modId={id}
             page="strip"
             title={name}
+            hasCode={hasCode}
             onInsertText={props.onInsertText}
           />
         </div>

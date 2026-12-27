@@ -7,7 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
-import { readUiModInsertText, uiModThreadContextMessage } from "@t3tools/shared/uiMods";
+import { readUiModInsertText, uiModHostMessage } from "@t3tools/shared/uiMods";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -17,7 +17,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
-import { useShownUiMods, useUiMods } from "../../state/uiMods.ts";
+import { useShownUiMods, useUiModCode, useUiMods } from "../../state/uiMods.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { appendComposerText } from "./Composer.tsx";
@@ -36,6 +36,7 @@ export function UiModPageView(props: {
   readonly modId: UiModId;
   readonly revision: UiModRevision;
   readonly page: UiModPage;
+  readonly hasCode: boolean;
   readonly onInserted?: () => void;
 }) {
   const m = useMessages();
@@ -48,6 +49,12 @@ export function UiModPageView(props: {
     page: props.page,
   });
   const [offered, setOffered] = useState<string | null>(null);
+  const { state, answers, handleMessage } = useUiModCode({
+    environmentId: props.environmentId,
+    modId: props.modId,
+    threadId: props.threadRef?.threadId ?? null,
+    hasCode: props.hasCode,
+  });
   const thread = useAtomValue(
     threadRef === null ? NO_THREAD_ATOM : environmentThreadShells.threadShellAtom(threadRef),
   );
@@ -63,14 +70,15 @@ export function UiModPageView(props: {
         nested
         onLoad={page.handleLoad}
         onLoadError={page.handleLoadError}
-        hostMessage={
-          thread === null
-            ? null
-            : uiModThreadContextMessage(uiModThreadContext(thread, project?.title ?? null))
-        }
+        hostMessage={uiModHostMessage({
+          thread: thread && uiModThreadContext(thread, project?.title ?? null),
+          state,
+          answers,
+        })}
         onPageMessage={(message) => {
           const text = readUiModInsertText(message);
           if (text !== undefined) setOffered(text);
+          else handleMessage(message);
         }}
       />
       {offered === null || threadRef === null ? null : (
@@ -130,7 +138,7 @@ export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
           </Text>
         </Pressable>
       ))}
-      {useShownUiMods(environmentId).map(({ id, revision, strip }) =>
+      {useShownUiMods(environmentId).map(({ id, revision, strip, hasCode }) =>
         strip ? (
           <View key={`${id}:${strip.page}`} layout={{ height: strip.height, marginBottom: 8 }}>
             <UiModPageView
@@ -139,6 +147,7 @@ export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
               modId={id}
               revision={revision}
               page="strip"
+              hasCode={hasCode}
             />
           </View>
         ) : null,
@@ -169,6 +178,7 @@ export function ThreadUiModScreen() {
           threadRef={threadRef}
           modId={params.modId}
           page="panel"
+          hasCode={mod.hasCode}
           onInserted={() => navigation.goBack()}
         />
       ) : (

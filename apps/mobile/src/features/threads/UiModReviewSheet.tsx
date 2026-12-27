@@ -122,6 +122,14 @@ function ReviewBody(props: {
     <>
       <ScrollView className="flex-1" contentContainerStyle={{ padding: 16, gap: 16 }}>
         <Text className="text-foreground-muted">{summary}</Text>
+        {version?.hasCode ? (
+          <Text className="text-warning-foreground">
+            <T>
+              It runs code on the machine T3 Code runs on, with your access to files and the
+              network. Read the code before you approve.
+            </T>
+          </Text>
+        ) : null}
         {(["panel", "strip"] as const).map((page) =>
           version?.[page] ? (
             <View
@@ -136,6 +144,7 @@ function ReviewBody(props: {
                 modId={id}
                 revision={version.revision}
                 page={page}
+                hasCode={false}
                 title={version.name}
               />
             </View>

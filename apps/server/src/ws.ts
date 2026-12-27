@@ -182,6 +182,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as ModHost from "./modHost/ModHost.ts";
 import * as UiMods from "./uiMods.ts";
 import { decideUiMod } from "./UiModApprovalWrites.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -3508,6 +3509,7 @@ const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
         const uiModCommands = yield* UiMods.UiModService;
+        const modHost = yield* ModHost.ModHost;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4105,6 +4107,8 @@ const layerWsRpc = (
           [WS_METHODS.uiModsSetEnabled]: (input) => uiModCommands.setEnabled(input),
           [WS_METHODS.uiModsDelete]: (input) => uiModCommands.delete(input.id),
           [WS_METHODS.uiModsDecide]: (input) => decideUiMod(uiModCommands, input),
+          [WS_METHODS.uiModsCall]: (input) => modHost.call(input),
+          [WS_METHODS.uiModsSubscribeState]: ({ id }) => modHost.streamState(id),
           [WS_METHODS.uiModsReview]: ({ id }) =>
             uiModCommands.list.pipe(
               Effect.flatMap((mods) => {

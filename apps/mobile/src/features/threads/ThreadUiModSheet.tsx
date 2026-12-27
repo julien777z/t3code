@@ -36,6 +36,7 @@ export function ThreadUiModSheet({
           composerDraftKey={scopedThreadKey(threadRef)}
           modId={modId}
           page="panel"
+          hasCode={mod.hasCode}
           title={panel.title}
           onInserted={() => navigation.goBack()}
         />

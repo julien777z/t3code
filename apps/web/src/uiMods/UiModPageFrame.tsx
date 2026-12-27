@@ -3,7 +3,7 @@ import { uiModThreadContext } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
-import { readUiModInsertText, uiModThreadContextMessage } from "@t3tools/shared/uiMods";
+import { readUiModInsertText, uiModHostMessage } from "@t3tools/shared/uiMods";
 import { T, Var } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -11,6 +11,7 @@ import { useOpenAssetUrlState } from "../assets/openAssetUrl";
 import { HtmlRenderDocument } from "../components/files/BrowserDocumentFrame";
 import { environmentProjects } from "../state/projects";
 import { useThreadShell } from "../state/entities";
+import { useUiModCode } from "./uiModState";
 
 /**
  * A mod's page in its sandboxed frame. The caller keys it by revision, so a changed page loads
@@ -23,6 +24,7 @@ export function UiModPageFrame(props: {
   readonly revision: UiModRevision;
   readonly page: UiModPage;
   readonly title: string;
+  readonly hasCode: boolean;
   /** Left out in a review, where a page may not act. */
   readonly onInsertText?: (text: string) => void;
 }) {
@@ -44,14 +46,22 @@ export function UiModPageFrame(props: {
             environmentId === thread.environmentId && id === thread.projectId,
         )?.title ?? null),
   );
+  const { state, answers, handleMessage } = useUiModCode({
+    environmentId: props.environmentId,
+    modId: props.modId,
+    threadId: props.threadRef?.threadId ?? null,
+    hasCode: props.hasCode,
+  });
   // Compared as text, so a page hears about changes it can see and no others.
-  const context = thread === null ? null : JSON.stringify(uiModThreadContext(thread, project));
+  const context = JSON.stringify(
+    uiModHostMessage({
+      thread: thread && uiModThreadContext(thread, project),
+      state,
+      answers,
+    }),
+  );
   const postContext = () => {
-    if (context === null) return;
-    frameRef.current?.contentWindow?.postMessage(
-      uiModThreadContextMessage(JSON.parse(context)),
-      "*",
-    );
+    frameRef.current?.contentWindow?.postMessage(JSON.parse(context), "*");
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts thread changes to the sandboxed iframe's window
   useEffect(postContext, [context]);
@@ -77,6 +87,7 @@ export function UiModPageFrame(props: {
       onPageMessage={(data) => {
         const text = readUiModInsertText(data);
         if (text !== undefined) props.onInsertText?.(text);
+        else handleMessage(data);
       }}
     />
   );

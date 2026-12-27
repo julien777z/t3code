@@ -222,6 +222,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
     themesDir: derivedPaths.environmentThemesDir,
     uiModsDir: derivedPaths.uiModsDir,
     uiModApprovalsPath: derivedPaths.uiModApprovalsPath,
+    uiModDataDir: derivedPaths.uiModDataDir,
   };
 });
 

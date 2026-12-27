@@ -26,6 +26,7 @@ const PART_LABELS: Record<UiModPart, string> = {
   strip: msg("Strip"),
   styles: msg("Styles"),
   background: msg("Background"),
+  code: msg("Code"),
 };
 
 export function ModsScreen() {

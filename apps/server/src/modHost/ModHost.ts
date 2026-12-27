@@ -1,0 +1,377 @@
+import type {
+  UiModCallInput,
+  UiModCallResult,
+  UiModError,
+  UiModId,
+  UiModState,
+} from "@t3tools/contracts/uiMod";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import { sha256, type StoredUiMod, uiModFailure, UiModService } from "../uiMods.ts";
+import { startBudget } from "./budget.ts";
+import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
+
+/** What a hook is given, and may pass on changed. */
+export type ModEvent = Readonly<Record<string, unknown>>;
+/** What a hook or the server answers. `deny` refuses, with the reason. */
+export type ModAnswer = Readonly<Record<string, unknown>> & { readonly deny?: string | undefined };
+
+export type ModStatus =
+  | { readonly state: "starting" | "running" }
+  | { readonly state: "restarting" | "failed"; readonly reason: string };
+
+export interface ModDispatch {
+  readonly event: string;
+  readonly e: ModEvent;
+  /** What happens when every hook has passed the event on. */
+  readonly core: (e: ModEvent) => Promise<ModAnswer>;
+  readonly signal?: AbortSignal | undefined;
+  /** Asks this mod alone. */
+  readonly only?: UiModId | undefined;
+}
+
+export class ModHost extends Context.Service<
+  ModHost,
+  {
+    /** Whether any mod could have a hook for this, so callers can skip the work. */
+    readonly listens: (event: string, e: ModEvent) => boolean;
+    /** Runs the event through the hooks of every mod that is on, then `core`. */
+    readonly dispatch: (
+      input: ModDispatch,
+    ) => Promise<{ readonly answer: ModAnswer; readonly by: ReadonlyArray<string> }>;
+    readonly statuses: () => ReadonlyMap<UiModId, ModStatus>;
+    /** Runs a mod's `ui.call` hook for one of its pages and returns what the hook does. */
+    readonly call: (input: UiModCallInput) => Effect.Effect<UiModCallResult, UiModError>;
+    /** What a mod's code shares with its pages: now, then after each change. */
+    readonly streamState: (id: UiModId) => Stream.Stream<UiModState>;
+  }
+>()("t3/modHost/ModHost") {}
+
+const MAX_RESTARTS = 3;
+const EVENT_LIMIT_MS = 60_000;
+
+/** What one mod keeps on the server: its own values, and the guards it last registered. */
+const ModData = Schema.Struct({
+  store: Schema.Record(Schema.String, Schema.Unknown),
+  guards: Schema.Struct({
+    /** The hash of the code that registered them. */
+    code: Schema.String,
+    hooks: Schema.Array(
+      Schema.Struct({
+        event: Schema.String,
+        matcher: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+    ),
+  }),
+});
+type ModData = typeof ModData.Type;
+const ModDataJson = Schema.fromJsonString(ModData);
+const decodeModData = Schema.decodeUnknownExit(ModDataJson);
+const encodeModData = Schema.encodeEffect(ModDataJson);
+const NO_DATA: ModData = { store: {}, guards: { code: "", hooks: [] } };
+const MAX_STORE_CHARS = 1_000_000;
+
+/** A matcher's keys must all be equal in the event, or be in its list. */
+const matches = (hook: Pick<ModHook, "event" | "matcher">, event: string, e: ModEvent) =>
+  hook.event === event &&
+  Object.entries(hook.matcher ?? {}).every(([key, wanted]) =>
+    Array.isArray(wanted) ? wanted.includes(e[key]) : wanted === e[key],
+  );
+
+interface Running {
+  readonly id: UiModId;
+  readonly name: string;
+  readonly code: string;
+  readonly codeHash: string;
+  process: ModProcess | null;
+  hooks: ReadonlyArray<ModHook>;
+  status: ModStatus;
+  restarts: number;
+  stopped: boolean;
+  /** Settles when the mod has registered, or cannot. */
+  settled: ReturnType<typeof Promise.withResolvers<void>>;
+  data: ModData;
+  state: UiModState;
+}
+
+const asAnswer = (value: unknown): ModAnswer | null =>
+  typeof value === "object" && value !== null ? (value as ModAnswer) : null;
+
+const make = Effect.gen(function* () {
+  const { uiModDataDir } = yield* ServerConfig.ServerConfig;
+  const mods = yield* UiModService;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const run = Effect.runPromiseWith(context);
+  const log = (id: UiModId, text: string) =>
+    void run(Effect.logInfo("mod log").pipe(Effect.annotateLogs({ mod: id, text })));
+  const running = new Map<UiModId, Running>();
+  const stateChanges = yield* PubSub.sliding<UiModId>(256);
+  const setState = (mod: Running, state: UiModState) => {
+    mod.state = state;
+    void run(PubSub.publish(stateChanges, mod.id));
+  };
+  const dataPath = (id: UiModId) => path.join(uiModDataDir, `${id}.json`);
+
+  const readData = (id: UiModId) =>
+    fs.readFileString(dataPath(id)).pipe(
+      Effect.map((raw) => {
+        const decoded = decodeModData(raw);
+        return Exit.isSuccess(decoded) ? decoded.value : NO_DATA;
+      }),
+      Effect.orElseSucceed(() => NO_DATA),
+    );
+  const saveData = (mod: Running) =>
+    encodeModData(mod.data).pipe(
+      Effect.flatMap((contents) =>
+        writeFileStringAtomically({ filePath: dataPath(mod.id), contents }),
+      ),
+    );
+
+  const requests: Readonly<
+    Record<string, (mod: Running, args: ReadonlyArray<unknown>) => Promise<unknown>>
+  > = {
+    "store.get": async (mod, [key]) => mod.data.store[String(key)],
+    "store.set": async (mod, [key, value]) => {
+      const store = { ...mod.data.store, [String(key)]: value ?? null };
+      if (JSON.stringify(store).length > MAX_STORE_CHARS) {
+        throw new Error("A mod may keep at most 1 MB.");
+      }
+      mod.data = { ...mod.data, store };
+      await run(saveData(mod));
+    },
+    "store.delete": async (mod, [key]) => {
+      const { [String(key)]: _removed, ...store } = mod.data.store;
+      mod.data = { ...mod.data, store };
+      await run(saveData(mod));
+    },
+  };
+
+  const launch = (mod: Running) => {
+    mod.status = { state: "starting" };
+    setState(mod, {});
+    mod.process = startModProcess(mod, {
+      onReady: (hooks) => {
+        mod.hooks = hooks;
+        mod.status = { state: "running" };
+        const guards = hooks
+          .filter(({ guard }) => guard)
+          .map(({ event, matcher }) => ({ event, matcher }));
+        mod.data = { ...mod.data, guards: { code: mod.codeHash, hooks: guards } };
+        // Before anything counts on it: a restart of the server must know what it guards.
+        void run(saveData(mod).pipe(Effect.ignore({ log: true }))).then(() =>
+          mod.settled.resolve(),
+        );
+      },
+      onDown: (reason) => {
+        mod.process = null;
+        log(mod.id, reason);
+        if (mod.restarts >= MAX_RESTARTS) mod.status = { state: "failed", reason };
+        else {
+          mod.status = { state: "restarting", reason };
+          void run(Effect.sleep(Duration.millis(500 * 4 ** mod.restarts))).then(() => {
+            if (!mod.stopped) launch(mod);
+          });
+          mod.restarts += 1;
+        }
+        mod.settled.resolve();
+      },
+      onLog: (text) => log(mod.id, text),
+      // It crossed the process boundary as JSON.
+      onState: (key, value) => setState(mod, { ...mod.state, [key]: value as Schema.Json }),
+      onRequest: ({ noun, method, args }) => {
+        const answer = requests[`${noun}.${method}`];
+        return answer === undefined
+          ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
+          : answer(mod, args);
+      },
+    });
+  };
+
+  const stop = (mod: Running) => {
+    mod.stopped = true;
+    mod.process?.stop();
+    mod.settled.resolve();
+    running.delete(mod.id);
+  };
+
+  const reconcile = Effect.fn("ModHost.reconcile")(function* (list: ReadonlyArray<StoredUiMod>) {
+    const wanted = new Map(
+      list.flatMap(({ id, enabled, approved }) =>
+        enabled && approved?.code !== undefined
+          ? [[id, { name: approved.name, code: approved.code }] as const]
+          : [],
+      ),
+    );
+    for (const mod of running.values()) {
+      if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
+    }
+    for (const [id, { name, code }] of wanted) {
+      if (running.has(id)) continue;
+      const mod: Running = {
+        id,
+        name,
+        code,
+        codeHash: sha256(code),
+        process: null,
+        hooks: [],
+        status: { state: "starting" },
+        restarts: 0,
+        stopped: false,
+        settled: Promise.withResolvers<void>(),
+        data: yield* readData(id),
+        state: {},
+      };
+      running.set(id, mod);
+      launch(mod);
+    }
+  });
+
+  /** The guards of a mod that cannot answer now. */
+  const missingGuards = (mod: Running) =>
+    mod.process !== null && mod.status.state === "running"
+      ? []
+      : mod.data.guards.code === mod.codeHash
+        ? mod.data.guards.hooks
+        : [];
+
+  const listens: ModHost["Service"]["listens"] = (event, e) =>
+    [...running.values()].some(
+      (mod) =>
+        mod.status.state === "starting" ||
+        mod.hooks.some((hook) => matches(hook, event, e)) ||
+        missingGuards(mod).some((hook) => matches(hook, event, e)),
+    );
+
+  const dispatch: ModHost["Service"]["dispatch"] = async ({ event, e, core, signal, only }) => {
+    // A mod that is starting registers in moments, or is given up on after ten seconds.
+    await Promise.all([...running.values()].map((mod) => mod.settled.promise));
+    const asked = [...running.values()].filter((mod) => only === undefined || mod.id === only);
+    const down = asked.find((mod) => missingGuards(mod).some((hook) => matches(hook, event, e)));
+    if (down !== undefined) {
+      return {
+        answer: {
+          deny: `The mod "${down.name}" guards this and is not running. Turn it off in Settings > Mods, or fix it.`,
+        },
+        by: [down.name],
+      };
+    }
+    const by = new Set<string>();
+    const chain = asked.flatMap((mod) =>
+      mod.hooks.flatMap((hook, index) => (hook.event === event ? [{ mod, hook, index }] : [])),
+    );
+    const stopped = new AbortController();
+    const abort = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
+    // One budget for all hooks of the event. What `core` takes is not theirs.
+    const budget = startBudget(EVENT_LIMIT_MS, () => stopped.abort());
+    const runCore = async (input: ModEvent) => {
+      budget.pause();
+      try {
+        return await core(input);
+      } finally {
+        budget.resume();
+      }
+    };
+    const invoke = async (at: number, input: ModEvent): Promise<ModAnswer> => {
+      const entry = chain[at];
+      if (entry === undefined) return runCore(input);
+      const { mod, hook, index } = entry;
+      if (!matches(hook, event, input)) return invoke(at + 1, input);
+      let below: Promise<ModAnswer> | undefined;
+      const next = (changed: ModEvent) => {
+        if (JSON.stringify(changed) !== JSON.stringify(input)) by.add(mod.name);
+        return (below ??= invoke(at + 1, changed));
+      };
+      try {
+        if (mod.process === null) throw new Error("The mod is not running.");
+        const value = await mod.process.call({ hook: index, e: input, next, signal: abort });
+        // A page gets whatever its mod returns. Other events have answers of a known shape.
+        const answer = only !== undefined && value !== undefined ? { value } : asAnswer(value);
+        if (answer === null) return below === undefined ? next(input) : await below;
+        if (below === undefined) by.add(mod.name);
+        return answer;
+      } catch (cause) {
+        const reason = cause instanceof Error ? cause.message : String(cause);
+        log(mod.id, `${event}: ${reason}`);
+        // What already ran is not undone, so its answer stands.
+        if (below !== undefined) return below;
+        if (hook.guard) by.add(mod.name);
+        return hook.guard
+          ? { deny: `The mod "${mod.name}" guards this and failed: ${reason}` }
+          : next(input);
+      }
+    };
+    try {
+      return { answer: await invoke(0, e), by: [...by] };
+    } finally {
+      budget.stop();
+    }
+  };
+
+  yield* fs.makeDirectory(uiModDataDir, { recursive: true }).pipe(Effect.ignore({ log: true }));
+  yield* mods.list.pipe(Effect.flatMap(reconcile));
+  yield* mods.streamChanges.pipe(
+    Stream.runForEach(reconcile),
+    Effect.ignoreCause({ log: true }),
+    Effect.forkScoped,
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(() => [...running.values()].forEach(stop)));
+
+  const call: ModHost["Service"]["call"] = Effect.fn("ModHost.call")(function* (input) {
+    const { id, name, data, threadId } = input;
+    const missing = `The mod has no "ui.call" hook for "${name}".`;
+    const { answer } = yield* Effect.tryPromise({
+      try: (signal) =>
+        dispatch({
+          event: "ui.call",
+          e: { name, data, thread: threadId },
+          core: async () => ({ deny: missing }),
+          signal,
+          only: id,
+        }),
+      catch: (cause) => uiModFailure(id, "The mod did not answer.", cause),
+    });
+    const refused = answer.deny ?? asAnswer(answer.value)?.deny;
+    if (refused !== undefined) return yield* uiModFailure(id, refused);
+    return { value: answer.value as Schema.Json };
+  });
+
+  const streamState: ModHost["Service"]["streamState"] = (id) => {
+    const current = Effect.sync(() => running.get(id)?.state ?? {});
+    return Stream.unwrap(
+      Effect.map(PubSub.subscribe(stateChanges), (subscription) =>
+        Stream.concat(
+          Stream.fromEffect(current),
+          Stream.fromSubscription(subscription).pipe(
+            Stream.filter((changed) => changed === id),
+            // A mod may set several keys at once, or many times a second.
+            Stream.debounce(Duration.millis(30)),
+            Stream.mapEffect(() => current),
+          ),
+        ),
+      ),
+    );
+  };
+
+  return ModHost.of({
+    call,
+    streamState,
+    listens,
+    dispatch,
+    statuses: () => new Map([...running.values()].map(({ id, status }) => [id, status])),
+  });
+});
+
+export const layer = Layer.effect(ModHost, make);

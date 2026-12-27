@@ -71,6 +71,7 @@ function EnvironmentMods(props: {
     strip: gt`Strip`,
     styles: gt`Styles`,
     background: gt`Background`,
+    code: gt`Code`,
   };
   const run = async (
     command: () => ReturnType<typeof setEnabled> | ReturnType<typeof remove>,

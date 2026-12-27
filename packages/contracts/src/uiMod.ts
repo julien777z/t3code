@@ -14,6 +14,8 @@ const UiModDescription = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
 const UiModCss = Schema.String.check(Schema.isMaxLength(100_000));
 const UiModPageHtml = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000));
 
+const UiModCode = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256_000));
+
 const backgroundFields = {
   area: Schema.Literals(["app", "conversation", "sidebar"]),
   fit: Schema.Literals(["cover", "contain", "tile"]),
@@ -33,6 +35,8 @@ export const uiModDraftFields = {
   background: Schema.optional(Schema.Struct(backgroundFields)),
   panel: Schema.optional(Schema.Struct({ ...panelFields, html: UiModPageHtml })),
   strip: Schema.optional(Schema.Struct({ ...stripFields, html: UiModPageHtml })),
+  /** A JavaScript module that exports `register(on)`. It runs on the server as its user. */
+  code: Schema.optional(UiModCode),
 };
 export const UiModDraft = Schema.Struct(uiModDraftFields);
 export type UiModDraft = typeof UiModDraft.Type;
@@ -60,6 +64,8 @@ export const UiModView = Schema.Struct({
   hasCss: Schema.Boolean,
   css: Schema.optional(UiModCss),
   background: UiModVersion.fields.background,
+  /** Whether it runs code on the server. */
+  hasCode: Schema.Boolean,
   /** `page` changes only when that page does, so an edit elsewhere does not reload it. */
   panel: Schema.optional(Schema.Struct({ ...panelFields, page: Schema.String })),
   strip: Schema.optional(Schema.Struct({ ...stripFields, page: Schema.String })),
@@ -105,6 +111,24 @@ export const UiModSetEnabledInput = Schema.Struct({
   enabled: Schema.Boolean,
 });
 export type UiModSetEnabledInput = typeof UiModSetEnabledInput.Type;
+
+/** What a mod's code shares with its pages, by key. */
+export const UiModState = Schema.Record(Schema.String, Schema.Json);
+export type UiModState = typeof UiModState.Type;
+
+export const UiModStateInput = Schema.Struct({ id: UiModId });
+
+/** A page asks its mod's code for something. */
+export const UiModCallInput = Schema.Struct({
+  id: UiModId,
+  name: Schema.String.check(Schema.isMaxLength(100)),
+  data: Schema.optional(Schema.Json),
+  threadId: Schema.optional(ThreadId),
+});
+export type UiModCallInput = typeof UiModCallInput.Type;
+
+export const UiModCallResult = Schema.Struct({ value: Schema.optional(Schema.Json) });
+export type UiModCallResult = typeof UiModCallResult.Type;
 
 export const UiModDeleteInput = Schema.Struct({ id: UiModId });
 export type UiModDeleteInput = typeof UiModDeleteInput.Type;

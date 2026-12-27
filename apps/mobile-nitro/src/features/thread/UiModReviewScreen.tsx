@@ -135,6 +135,15 @@ function ReviewBody(props: {
         <Text fontSize={15} color={theme.muted}>
           {m(summaryOf(mod))}
         </Text>
+        {version?.hasCode ? (
+          <Text fontSize={15} color={theme.foreground}>
+            {m(
+              msg(
+                "It runs code on the machine T3 Code runs on, with your access to files and the network. Read the code before you approve.",
+              ),
+            )}
+          </Text>
+        ) : null}
         {(["panel", "strip"] as const).map((page) =>
           version?.[page] ? (
             <View
@@ -151,6 +160,7 @@ function ReviewBody(props: {
                 modId={id}
                 revision={version.revision}
                 page={page}
+                hasCode={false}
               />
             </View>
           ) : null,

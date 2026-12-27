@@ -1,10 +1,13 @@
-import type { UiModView } from "@t3tools/contracts/uiMod";
+import type { UiModState, UiModView } from "@t3tools/contracts/uiMod";
+import type * as Schema from "effect/Schema";
 
 import { injectHtmlRenderBootstrap } from "./htmlRender.ts";
 import { THEME_CSS_HOOKS } from "./themeCss.ts";
 
-/** The app's message with the thread a page is shown beside. */
-const THREAD_CONTEXT_METHOD = "t3/thread-context";
+/** The app's message with everything a page may know. Sent whole, so none is lost. */
+const HOST_UPDATE_METHOD = "t3/mod-update";
+/** A page's question to its mod's code. */
+const CALL_METHOD = "t3/mod-call";
 /** A page's request to put text in the message box. The app never sends it. */
 const INSERT_TEXT_METHOD = "t3/insert-text";
 const UI_MOD_INSERT_MAX_LENGTH = 4_000;
@@ -19,10 +22,14 @@ export interface UiModThreadContext {
 // Runs before anything the page holds. `window.t3` is the whole surface a page has.
 const PAGE_SCRIPT = `(function(){
 delete window.RTCPeerConnection;delete window.webkitRTCPeerConnection;
-var thread=null,listeners=[];
+var thread=null,state={},listeners=[],stateListeners=[],calls=new Map(),sequence=0;
 function send(message){var bridge=window.ReactNativeWebView;if(bridge)bridge.postMessage(JSON.stringify(message));else window.parent.postMessage(message,"*");}
-window.addEventListener("message",function(event){var data=event.data;if(!data||data.method!==${JSON.stringify(THREAD_CONTEXT_METHOD)})return;thread=data.params;listeners.forEach(function(listener){listener(thread);});});
-window.t3=Object.freeze({get thread(){return thread;},onThread:function(listener){listeners.push(listener);if(thread)listener(thread);},insertText:function(text){send({jsonrpc:"2.0",method:${JSON.stringify(INSERT_TEXT_METHOD)},params:{text:String(text)}});}});
+window.addEventListener("message",function(event){var data=event.data;if(!data||data.method!==${JSON.stringify(HOST_UPDATE_METHOD)}||event.source!==window.parent&&!window.ReactNativeWebView)return;
+var next=data.params;
+if(JSON.stringify(next.thread)!==JSON.stringify(thread)){thread=next.thread;if(thread)listeners.forEach(function(listener){listener(thread);});}
+if(JSON.stringify(next.state)!==JSON.stringify(state)){state=next.state;stateListeners.forEach(function(listener){listener(state);});}
+next.answers.forEach(function(answer){var call=calls.get(answer.id);if(!call)return;calls.delete(answer.id);if(answer.error===undefined)call.resolve(answer.value);else call.reject(new Error(answer.error));});});
+window.t3=Object.freeze({get thread(){return thread;},onThread:function(listener){listeners.push(listener);if(thread)listener(thread);},get state(){return state;},onState:function(listener){stateListeners.push(listener);listener(state);},call:function(name,data){return new Promise(function(resolve,reject){var id=++sequence;calls.set(id,{resolve:resolve,reject:reject});send({jsonrpc:"2.0",method:${JSON.stringify(CALL_METHOD)},params:{id:id,name:String(name),data:data===undefined?null:data}});});},insertText:function(text){send({jsonrpc:"2.0",method:${JSON.stringify(INSERT_TEXT_METHOD)},params:{text:String(text)}});}});
 })();`;
 
 // The app shows through a page, and a strip has no room for the gutter other HTML pages get.
@@ -34,8 +41,34 @@ export function uiModPageDocument(html: string): string {
   return `<!doctype html><script>${PAGE_SCRIPT}</script><style>${PAGE_STYLE}</style>${page}`;
 }
 
-export function uiModThreadContextMessage(params: UiModThreadContext) {
-  return { jsonrpc: "2.0", method: THREAD_CONTEXT_METHOD, params } as const;
+/** How one of a page's calls ended. */
+export interface UiModAnswer {
+  readonly id: number;
+  readonly value?: unknown;
+  readonly error?: string;
+}
+
+export function uiModHostMessage(params: {
+  readonly thread: UiModThreadContext | null;
+  readonly state: UiModState;
+  /** The latest answers. A page takes each once and ignores the rest. */
+  readonly answers: ReadonlyArray<UiModAnswer>;
+}) {
+  return { jsonrpc: "2.0", method: HOST_UPDATE_METHOD, params } as const;
+}
+
+/** What a page asks of its mod's code, or undefined for any other message. */
+export function readUiModCall(
+  message: unknown,
+): { readonly id: number; readonly name: string; readonly data: Schema.Json } | undefined {
+  if (typeof message !== "object" || message === null) return undefined;
+  const { method, params } = message as {
+    method?: unknown;
+    params?: { id?: unknown; name?: unknown; data?: Schema.Json } | null;
+  };
+  if (method !== CALL_METHOD || typeof params?.id !== "number") return undefined;
+  if (typeof params.name !== "string") return undefined;
+  return { id: params.id, name: params.name, data: params.data ?? null };
 }
 
 /** The text a page asks to insert, cut to the limit, or undefined for any other message. */
@@ -79,14 +112,22 @@ export const UI_MOD_GUIDE = [
   "- `strip`: { html, height }, a page above the message box, 32 to 240 pixels tall.",
   "- `css`: tweaks for web and desktop. Phones ignore it.",
   "- `background`: { area: app | conversation | sidebar, fit: cover | contain | tile, dim }, with `backgroundImage`, the absolute path of a PNG, JPEG or WebP of up to 16 MB. `dim` runs from 0 to 1 and lays the theme's color over the image. Start at 0.7 so text stays readable. Phones show `app` and `conversation` behind the conversation only, and never `sidebar`.",
+  "- `code`: an ES module that runs on the server, for reacting to and changing what happens. See Code below.",
   "",
   "Pages are self-contained HTML: inline <style> and <script>, images and fonts as data: URIs. They cannot load files, call the network or submit forms. Use the theme's variables, such as var(--background), var(--foreground), var(--muted-foreground), var(--border) and var(--primary), never fixed colors. Leave html and body without a background.",
   "`t3.onThread(listener)` gives a page { title, project, branch, status } of the thread it is beside, now and on every change. `t3.insertText(text)` puts text in the message box when the reader clicks. It never sends.",
-  "A page shows what you wrote until you set the mod again. For live data, set it again from this thread or a scheduled task.",
+  "A page shows what you wrote until you set the mod again. For live data, give the mod `code`: `t3.onState(listener)` gives a page the object of everything the code put in `$.state`, now and on every change, and `await t3.call(name, data)` asks the code.",
   "",
   "CSS cannot load files either: no @import, no image-set(), and url() only with data: or #id. If a rule has no effect, add !important.",
   "Stable selectors (other class names change between releases, so do not use them):",
   ...THEME_CSS_HOOKS.map((hook) => `- ${hook.selector}: ${hook.styles}`),
+  "",
+  "Code: `export const register = (on) => { on(event, matcher?, hook) }`, with hook `($, e, next)`. It is plain Node JavaScript in its own process: import only `node:` modules. `next(e)` passes the event on, and `next({ ...e, key })` passes it on changed. Await it to see, or change, what came back. Return without `next` to answer yourself. Events:",
+  '- `tool.call`, matcher such as { tool: "Bash" }: `e` is the tool\'s input plus `tool`, `tool_use_id` and `thread`. Return { deny: "why" } to refuse. `await next(e)` gives { result, isError }; return it with another `result`, or with `context` to tell the agent more. A changed call still asks for the permission the thread asks for. Works for Claude threads.',
+  '- `prompt.submit`: `e` is { text, thread, from }. Pass on another `text`, or a `context` that is sent after it, or return { deny: "why" }. The thread shows what you changed.',
+  "- `ui.call`, matcher { name }: one of the mod's own pages called `t3.call(name, data)`. `e` has `data` and `thread`. What you return is what the page gets.",
+  'A hook that fails or takes over 10 seconds is skipped. One that must not be skipped ends in `.catch(($, e, next) => ({ deny: "why" }))`: T3 Code then also refuses while the mod is not running.',
+  "`$` has `state.get/set/update(key, value)` for this run, async `store.get/set/delete` to keep values, `clock.now()`, `clock.after(ms, run)`, `clock.every(ms, run)` and `log(...)`.",
   "",
   "Every edit waits for the user. Work in this order: propose the mod with `t3_mod_set`, check it with `t3_ui_audit` and `mods`, fix what it finds by proposing it again, then tell the user it is ready to approve. They see it, compare it with the last version and approve or decline it. Until then clients show the last approved version. Never write mod files yourself: content nobody approved is not shown.",
   "To change a mod, pass the `revision` you last read or were given. If the user declined your last edit it no longer matches, and you read the mod again. Setting a mod replaces its whole content, except that its image stays while `background` does. To turn a mod on or off, or delete it, propose that with `t3_mod_change`.",

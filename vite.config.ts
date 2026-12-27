@@ -697,6 +697,7 @@ export default defineConfig({
           "apps/server/src/server.ts",
           "apps/server/src/ws.test.ts",
           "apps/server/src/uiMods.test.ts",
+          "apps/server/src/modHost/ModHost.test.ts",
           "apps/server/src/workspace/TaskFolders.testkit.ts",
         ],
         rules: { "t3code/no-layout-command-approval-writes": "off" },

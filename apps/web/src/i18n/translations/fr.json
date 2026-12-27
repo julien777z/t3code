@@ -4762,6 +4762,7 @@
   "f642c331d7a6c4de": "An agent wants to add this to T3 Code. Nothing shows until you approve.",
   "3b6d86966031980b": "An agent wants to change this mod. The version you approved stays until you decide.",
   "3378052a75df01ed": "An agent wants to change this mod. Approving also turns it back on.",
+  "2205b89974f45903": "It runs code on the machine T3 Code runs on, with your access to files and the network. Read the code before you approve.",
   "20b84094be88203d": "Panel preview",
   "b1f8c6e7075587fd": "Strip preview",
   "ab98bde4a604cc53": "Background now",

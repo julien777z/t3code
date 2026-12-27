@@ -39,7 +39,7 @@ export function UiModStrips(props: {
           />
         </View>
       ))}
-      {useShownUiMods(environmentId).map(({ id, name, revision, strip }) =>
+      {useShownUiMods(environmentId).map(({ id, name, revision, strip, hasCode }) =>
         strip ? (
           <View key={`${id}:${strip.page}`} className="mb-2" style={{ height: strip.height }}>
             <UiModPageView
@@ -49,6 +49,7 @@ export function UiModStrips(props: {
               modId={id}
               revision={revision}
               page="strip"
+              hasCode={hasCode}
               title={name}
             />
           </View>

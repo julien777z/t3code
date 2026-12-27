@@ -50,6 +50,7 @@ const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
 export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaitingSteers")(
   function* (input: {
     readonly run: OrchestrationV2Run;
+    readonly keepsOwnTurn: (message: OrchestrationV2ConversationMessage) => boolean;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -80,6 +81,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
+        input.keepsOwnTurn(message) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(

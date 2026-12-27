@@ -1802,6 +1802,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    uiModStateLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:ui-mod:state",
+      tag: WS_METHODS.uiModsSubscribeState,
+    }),
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
@@ -2228,6 +2232,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.uiModsDecide,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    callUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:call",
+      tag: WS_METHODS.uiModsCall,
     }),
     deleteUiMod: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:ui-mod:delete",

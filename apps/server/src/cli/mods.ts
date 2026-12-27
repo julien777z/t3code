@@ -13,9 +13,10 @@ const modId = Argument.String("id").pipe(Argument.withSchema(UiModId));
 
 // Works on the files, so it can undo a mod while no client is usable or no server runs.
 const modPaths = (baseDir: Option.Option<string>) =>
-  Effect.map(resolveSettingsPaths(baseDir), ({ uiModsDir, uiModApprovalsPath }) => ({
+  Effect.map(resolveSettingsPaths(baseDir), ({ uiModsDir, uiModApprovalsPath, uiModDataDir }) => ({
     uiModsDir,
     uiModApprovalsPath,
+    uiModDataDir,
   }));
 
 const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(

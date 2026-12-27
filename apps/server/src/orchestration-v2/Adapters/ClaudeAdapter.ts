@@ -201,6 +201,9 @@ import * as Schedule from "effect/Schedule";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as ModHost from "../../modHost/ModHost.ts";
+import { claudeToolHooks } from "../../modHost/claudeToolHooks.ts";
+import { makeModToolCalls } from "../../modHost/ModToolCalls.ts";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -3083,6 +3086,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  /** The hooks through which mods see tool calls. */
+  readonly toolHooks?: ClaudeQueryOptions["hooks"];
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3263,9 +3268,13 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.toolHooks !== undefined
       ? {
           hooks: {
+            ...input.toolHooks,
             ...(deviceInstructions || browserInstructions
               ? {
                   SubagentStart: [
@@ -16928,9 +16937,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
+          const modToolCalls = Option.getOrUndefined(
+            Option.map(yield* Effect.serviceOption(ModHost.ModHost), (host) =>
+              makeModToolCalls(host, turnInput.threadId),
+            ),
+          );
           const onStop: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
+                // What was refused, or never answered for, will not be heard of again.
+                if (hookInput.hook_event_name === "Stop") modToolCalls?.end();
                 const activeNativeThreadId =
                   (yield* Ref.get(queryContext))?.nativeThreadId ?? nativeThreadId;
                 if (hookInput.hook_event_name === "Stop" && hookInput.session_crons !== undefined) {
@@ -17286,6 +17302,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(modToolCalls === undefined ? {} : { toolHooks: claudeToolHooks(modToolCalls) }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

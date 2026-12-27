@@ -63,6 +63,7 @@ const isModId = Schema.is(UiModId);
 export interface UiModPaths {
   readonly uiModsDir: string;
   readonly uiModApprovalsPath: string;
+  readonly uiModDataDir: string;
 }
 
 export interface StoredUiMod {
@@ -73,7 +74,7 @@ export interface StoredUiMod {
   readonly pending: UiModRecord["pending"];
 }
 
-const sha256 = (data: string | Uint8Array) =>
+export const sha256 = (data: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(data).digest("hex");
 
 // The schema writes its fields in one order, so equal versions have equal text.
@@ -90,12 +91,13 @@ export const NOT_SAVED =
   "The mod could not be saved. Check that the server's state folder is writable.";
 
 function viewOf(version: UiModVersion, withCss: boolean): UiModView {
-  const { name, description, css, background, panel, strip } = version;
+  const { name, description, css, background, panel, strip, code } = version;
   return {
     revision: versionRevision(version),
     name,
     ...(description === undefined ? {} : { description }),
     hasCss: Boolean(css?.trim()),
+    hasCode: code !== undefined,
     ...(withCss && css !== undefined ? { css } : {}),
     ...(background === undefined ? {} : { background }),
     ...(panel === undefined ? {} : { panel: { title: panel.title, page: sha256(panel.html) } }),
@@ -302,6 +304,7 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
   /** Removes a mod and its approval, so the same content would have to be approved again. */
   const erase = (id: UiModId) =>
     fs.remove(path.join(paths.uiModsDir, `${id}${RECORD_SUFFIX}`), { force: true }).pipe(
+      Effect.andThen(fs.remove(path.join(paths.uiModDataDir, `${id}.json`), { force: true })),
       Effect.mapError((cause) => uiModFailure(id, "The mod could not be deleted.", cause)),
       Effect.andThen(forgetApproval(id)),
     );
@@ -349,8 +352,8 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
 
   const propose = Effect.fn("uiMods.propose")(function* (input: UiModProposeInput) {
     const { id, draft, imagePath, threadId, replaces } = input;
-    if (!draft.css?.trim() && !draft.background && !draft.panel && !draft.strip) {
-      return yield* uiModFailure(id, "Give the mod css, background, panel or strip.");
+    if (!draft.css?.trim() && !draft.background && !draft.panel && !draft.strip && !draft.code) {
+      return yield* uiModFailure(id, "Give the mod css, background, panel, strip or code.");
     }
     if (draft.css !== undefined && themeCssLoadsRemoteFiles(draft.css)) {
       return yield* uiModFailure(id, `The mod ${CSS_LOADS_FILES}`);

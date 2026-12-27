@@ -31,6 +31,7 @@ export function UiModPanel(props: {
         modId={mod.id}
         page="panel"
         title={mod.panel.title}
+        hasCode={mod.hasCode}
         onInsertText={props.onInsertText}
       />
     </div>

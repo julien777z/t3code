@@ -7,7 +7,7 @@ import type {
   UiModVersion,
   UiModView,
 } from "@t3tools/contracts/uiMod";
-import type { UiModThreadContext } from "@t3tools/shared/uiMods";
+import type { UiModAnswer, UiModThreadContext } from "@t3tools/shared/uiMods";
 import { structuredPatch } from "diff";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
@@ -92,7 +92,19 @@ export function uiModConversationBackground(
   return mod?.background ? { ...mod.background, id: mod.id, revision: mod.revision } : null;
 }
 
-export type UiModPart = "panel" | "strip" | "styles" | "background";
+/** What a page's call gets where its mod has no code, or in a review. */
+// oxlint-disable-next-line t3code/no-untranslated-copy -- a script reads it, and no client shows it
+export const NO_MOD_CODE = { error: "This mod has no code running." };
+
+const KEPT_ANSWERS = 20;
+
+/** Adds an answer for a page. It keeps a few, as a page may miss an update while it loads. */
+export const withUiModAnswer = (
+  answers: ReadonlyArray<UiModAnswer>,
+  answer: UiModAnswer,
+): ReadonlyArray<UiModAnswer> => [...answers, answer].slice(-KEPT_ANSWERS);
+
+export type UiModPart = "panel" | "strip" | "styles" | "background" | "code";
 
 export function uiModParts(mod: UiModView): ReadonlyArray<UiModPart> {
   return [
@@ -100,6 +112,7 @@ export function uiModParts(mod: UiModView): ReadonlyArray<UiModPart> {
     ...(mod.strip ? (["strip"] as const) : []),
     ...(mod.hasCss ? (["styles"] as const) : []),
     ...(mod.background ? (["background"] as const) : []),
+    ...(mod.hasCode ? (["code"] as const) : []),
   ];
 }
 
@@ -137,6 +150,7 @@ export function uiModSources({ approved, pending }: UiModReview): ReadonlyArray<
   if (!next) return [];
   const sources: ReadonlyArray<UiModSource> = [
     { name: "details.json", before: detailsOf(approved), after: detailsOf(next) },
+    { name: "code.js", before: approved?.code ?? "", after: next.code ?? "" },
     { name: "styles.css", before: approved?.css ?? "", after: next.css ?? "" },
     { name: "panel.html", before: approved?.panel?.html ?? "", after: next.panel?.html ?? "" },
     { name: "strip.html", before: approved?.strip?.html ?? "", after: next.strip?.html ?? "" },

@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -486,6 +488,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
               Layer.succeed(ProjectionStore.ProjectionStoreV2, store),
               layerSessions,
               layerEvents,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
               McpAppModelContext.layerEmpty,
             ),
           ),

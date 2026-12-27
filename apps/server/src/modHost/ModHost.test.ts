@@ -1,0 +1,146 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as ServerConfig from "../config.ts";
+import { decideUiMod } from "../UiModApprovalWrites.ts";
+import * as UiMods from "../uiMods.ts";
+import * as ModHost from "./ModHost.ts";
+
+const withHost = <A, E>(
+  codes: Readonly<Record<string, string>>,
+  body: (
+    host: ModHost.ModHost["Service"],
+    mods: UiMods.UiModService["Service"],
+  ) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-mod-host-" });
+    const layerMods = UiMods.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
+    );
+    return yield* Effect.gen(function* () {
+      const mods = yield* UiMods.UiModService;
+      for (const [id, code] of Object.entries(codes)) {
+        const { revision } = yield* mods.propose({ id, draft: { name: id, code } });
+        yield* decideUiMod(mods, { id, revision, decision: "approve" });
+      }
+      return yield* Effect.gen(function* () {
+        return yield* body(yield* ModHost.ModHost, mods);
+      }).pipe(Effect.provide(ModHost.layer), Effect.scoped);
+    }).pipe(Effect.provide(layerMods));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+const submit = (host: ModHost.ModHost["Service"], text: string) => {
+  const reached: Array<unknown> = [];
+  return Effect.map(
+    Effect.promise(() =>
+      host.dispatch({
+        event: "prompt.submit",
+        e: { text },
+        core: async (e) => {
+          reached.push(e.text);
+          return { text: e.text };
+        },
+      }),
+    ),
+    ({ answer }) => ({ answer, reached }),
+  );
+};
+
+describe("ModHost", () => {
+  it.live("passes an event through each mod in turn, and lets one refuse it", () =>
+    withHost(
+      {
+        "a-greeter": `export const register = (on) => on("prompt.submit", ($, e, next) => next({ ...e, text: "Hello. " + e.text }));`,
+        "b-guard": `export const register = (on) => on("prompt.submit", ($, e, next) => e.text.includes("weeds") ? { deny: "No weeds." } : next(e)).catch(() => ({ deny: "failed" }));`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          const sent = yield* submit(host, "Water bed one");
+          assert.deepEqual(sent.reached, ["Hello. Water bed one"]);
+          const refused = yield* submit(host, "Plant weeds");
+          assert.deepEqual(refused.reached, []);
+          assert.strictEqual(refused.answer.deny, "No weeds.");
+        }),
+    ),
+  );
+
+  it.live("skips a hook that fails, and never runs the rest twice", () =>
+    withHost(
+      {
+        "a-early": `export const register = (on) => on("prompt.submit", () => { throw new Error("early"); });`,
+        "b-late": `export const register = (on) => on("prompt.submit", async ($, e, next) => { await next(e); throw new Error("late"); });`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          const { answer, reached } = yield* submit(host, "Water bed one");
+          assert.deepEqual(reached, ["Water bed one"]);
+          assert.strictEqual(answer.text, "Water bed one");
+        }),
+    ),
+  );
+
+  it.live("refuses in place of a guard whose process ends", () =>
+    withHost(
+      {
+        guard: `export const register = (on) => on("prompt.submit", ($, e, next) => { if (e.text === "end") process.exit(1); return next(e); }).catch(() => ({ deny: "failed" }));`,
+      },
+      (host, mods) =>
+        Effect.gen(function* () {
+          const ending = yield* submit(host, "end");
+          assert.include(ending.answer.deny, "guards this and failed");
+          const down = yield* submit(host, "Water bed one");
+          assert.include(down.answer.deny, "is not running");
+          assert.deepEqual(down.reached, []);
+          yield* mods.setEnabled({ id: "guard", enabled: false });
+          yield* Effect.promise(() => expect.poll(() => host.statuses().size).toBe(0));
+          assert.deepEqual((yield* submit(host, "Water bed one")).reached, ["Water bed one"]);
+        }),
+    ),
+  );
+
+  it.live("keeps what a mod stores, and forgets it with the mod", () =>
+    withHost(
+      {
+        counter: `export const register = (on) => on("prompt.submit", async ($, e, next) => { const count = ((await $.store.get("count")) ?? 0) + 1; await $.store.set("count", count); return next({ text: "#" + count }); });`,
+      },
+      (host, mods) =>
+        Effect.gen(function* () {
+          yield* submit(host, "one");
+          assert.deepEqual((yield* submit(host, "two")).reached, ["#2"]);
+          yield* mods.delete("counter");
+          assert.deepEqual(yield* mods.list, []);
+        }),
+    ),
+  );
+
+  it.live("answers a mod's own page and shares its state with it", () =>
+    withHost(
+      {
+        beds: `export const register = (on) => { on("ui.call", { name: "water" }, ($, e) => { $.state.update("watered", (count = 0) => count + e.data); return "done"; }); };`,
+        other: `export const register = (on) => on("ui.call", () => "from another mod");`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          const watched = yield* host.streamState("beds").pipe(
+            Stream.takeUntil((state) => state.watered === 5),
+            Stream.runCollect,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          assert.deepEqual(yield* host.call({ id: "beds", name: "water", data: 2 }), {
+            value: "done",
+          });
+          yield* host.call({ id: "beds", name: "water", data: 3 });
+          assert.deepEqual([...(yield* Fiber.join(watched))].at(-1), { watered: 5 });
+          const missing = yield* Effect.flip(host.call({ id: "beds", name: "weed" }));
+          assert.include(missing.message, 'no "ui.call" hook for "weed"');
+        }),
+    ),
+  );
+});
