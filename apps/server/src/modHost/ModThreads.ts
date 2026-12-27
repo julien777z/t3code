@@ -21,6 +21,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { uiModFailure } from "../uiMods.ts";
+import { makeRateLimit } from "./budget.ts";
 import { isCodexAsking } from "./codexModHook.ts";
 import * as ModHost from "./ModHost.ts";
 
@@ -150,14 +151,8 @@ export function makeModEvents(since: DateTime.Utc) {
 
 /** Counts what each mod sends each thread. False once it may send no more for now. */
 export function makeSendLimit() {
-  const sends = new Map<string, ReadonlyArray<number>>();
-  return (mod: UiModId, thread: string, now: number) => {
-    const key = `${mod}\n${thread}`;
-    const recent = (sends.get(key) ?? []).filter((at) => at > now - SENDS_WINDOW_MS);
-    if (recent.length >= MAX_SENDS) return false;
-    sends.set(key, [...recent, now]);
-    return true;
-  };
+  const maySend = makeRateLimit(MAX_SENDS, SENDS_WINDOW_MS);
+  return (mod: UiModId, thread: string, now: number) => maySend(`${mod}\n${thread}`, now);
 }
 
 /** Providers whose adapter passes every tool call through the mods. Codex does from 0.148 on. */
@@ -235,7 +230,7 @@ const make = Effect.gen(function* () {
   /** A mod that checks tool calls must not seem to work where the provider lets nobody check. */
   const sayUnchecked = Effect.fnUntraced(
     function* (run: OrchestrationV2Run) {
-      if (!host.hears("tool.call")) return;
+      if (!host.checksTools()) return;
       const { driver } = yield* adapters.get(run.providerInstanceId);
       if (checksToolCalls(driver, run.threadId) || !saidUnchecked(run.threadId)) return;
       const name = PROVIDER_DISPLAY_NAMES[driver] ?? driver;

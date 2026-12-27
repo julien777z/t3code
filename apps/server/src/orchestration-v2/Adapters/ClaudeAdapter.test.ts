@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
 import * as ModHost from "../../modHost/ModHost.ts";
+import { idleModHost } from "../../modHost/ModHost.testkit.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
@@ -9132,20 +9133,9 @@ describe("ClaudeAdapter rollback", () => {
     (how) => {
       const heard: Array<string | undefined> = [];
       const layerHost = Layer.succeed(ModHost.ModHost, {
+        ...idleModHost,
         listens: (event) => event === "tool.call",
         hears: () => true,
-        commands: () => [],
-        tools: () => [],
-        commandOwner: () => undefined,
-        draws: () => [],
-        draw: async () => null,
-        signals: Stream.empty,
-        statuses: () => new Map(),
-        call: () => Effect.die("unused"),
-        streamState: () => Stream.empty,
-        problemOf: () => undefined,
-        provide: () => {},
-        statusChanges: Stream.empty,
         dispatch: async ({ e, core }) => {
           const answer = await core(e, []);
           heard.push(answer.deny);

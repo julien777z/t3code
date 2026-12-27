@@ -29,6 +29,7 @@ function Suggestions({ threadRef, draftTarget, composerRef }: UiModTypingProps) 
   const [offered, setOffered] = useState<UiModSuggestions | null>(null);
   const ask = useAtomCommand(serverEnvironment.typedForUiMods, { reportFailure: false });
   const typing = useRef<ReturnType<typeof makeUiModTyping> | null>(null);
+  const isComposing = useRef(false);
   const replace = (before: TypedText, next: TypedText) =>
     void composerRef.current?.replaceText(before.text, next);
   const onTyped = useEffectEvent((_text: string) => {
@@ -39,6 +40,8 @@ function Suggestions({ threadRef, draftTarget, composerRef }: UiModTypingProps) 
         return result._tag === "Success" ? result.value : null;
       },
       read: () => {
+        // Text an input method is still composing is not the user's yet.
+        if (isComposing.current) return null;
         const box = composerRef.current?.readSnapshot();
         return box ? { text: box.value, cursor: box.expandedCursor } : null;
       },
@@ -52,6 +55,22 @@ function Suggestions({ threadRef, draftTarget, composerRef }: UiModTypingProps) 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ends the wait for a pause with the message box
   useEffect(() => () => typing.current?.stop(), []);
 
+  const onComposition = useEffectEvent((event: Event) => {
+    isComposing.current = event.type === "compositionstart";
+    if (!isComposing.current) typing.current?.changed();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hears when an input method composes text
+  useEffect(() => {
+    const listener = (event: Event) => onComposition(event);
+    window.addEventListener("compositionstart", listener);
+    window.addEventListener("compositionend", listener);
+    return () => {
+      window.removeEventListener("compositionstart", listener);
+      window.removeEventListener("compositionend", listener);
+    };
+  }, []);
+
+  const row = useRef<HTMLDivElement>(null);
   const shown = offered?.text === text ? offered : null;
   const take = (suggestion: string) => {
     if (shown !== null) replace(shown, withUiModSuggestion(shown, suggestion));
@@ -60,6 +79,8 @@ function Suggestions({ threadRef, draftTarget, composerRef }: UiModTypingProps) 
     const first = shown?.suggestions[0];
     if (first === undefined || event.key !== "Tab" || event.shiftKey || event.isComposing) return;
     if (!(event.target instanceof HTMLElement && event.target.isContentEditable)) return;
+    // Another field on the page, or another thread's message box.
+    if (row.current?.parentElement?.contains(event.target) !== true) return;
     // The app's own suggestions are open: Tab is theirs.
     if (event.target.hasAttribute("aria-activedescendant")) return;
     event.preventDefault();
@@ -77,7 +98,7 @@ function Suggestions({ threadRef, draftTarget, composerRef }: UiModTypingProps) 
 
   if (shown === null) return null;
   return (
-    <div className="pointer-events-auto mb-2 flex flex-wrap items-center gap-1.5">
+    <div ref={row} className="pointer-events-auto mb-2 flex flex-wrap items-center gap-1.5">
       {shown.suggestions.map((suggestion, index) => (
         <Button
           key={suggestion.text}

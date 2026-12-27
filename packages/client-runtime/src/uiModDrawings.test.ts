@@ -24,9 +24,27 @@ describe("makeUiModDrawer", () => {
     expect(asked).toHaveLength(2);
   });
 
-  it("leaves rows as they are when the server cannot draw", async () => {
-    const draw = makeUiModDrawer(() => Promise.reject(new Error("offline")));
-    expect(await draw(GARDEN, THREAD, row("a"), "1")).toBeNull();
+  it("asks again for what the server could not be asked", async () => {
+    let isOnline = false;
+    const draw = makeUiModDrawer(async () => {
+      if (!isOnline) throw new Error("offline");
+      return { drawings: [text("Dry")] };
+    });
+    expect(await draw(GARDEN, THREAD, row("a"), "1")).toBeUndefined();
+    isOnline = true;
+    expect(await draw(GARDEN, THREAD, row("a"), "1")).toEqual(text("Dry"));
+  });
+
+  it("draws the header again when the title or branch it shows changes", async () => {
+    const asked: Array<UiModDrawInput> = [];
+    const draw = makeUiModDrawer(async (_environmentId, input) => {
+      asked.push(input);
+      return { drawings: [null] };
+    });
+    const header = (branch: string) => ({ place: "header" as const, title: "Beds", branch });
+    await draw(GARDEN, THREAD, header("dry"), "1");
+    await draw(GARDEN, THREAD, header("wet"), "1");
+    expect(asked.map(({ rows }) => rows)).toEqual([[{ place: "header" }], [{ place: "header" }]]);
   });
 });
 

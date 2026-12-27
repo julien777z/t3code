@@ -10,7 +10,6 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -19,6 +18,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { restartSteerPrompt } from "../orchestration-v2/restartSteerPrompt.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ModHost from "./ModHost.ts";
+import { idleModHost } from "./ModHost.testkit.ts";
 import { itemsAsSent } from "./modOutcome.ts";
 import { makeModPrompts } from "./ModPrompts.ts";
 
@@ -72,21 +72,9 @@ const delivery = { runId: RunId.make("run-beds"), nodeId: null, saysRefusal: tru
 it.effect("asks mods once per message and sends the same again after that", () => {
   let asked = 0;
   const layerHost = Layer.succeed(ModHost.ModHost, {
+    ...idleModHost,
     listens: () => true,
     hears: () => true,
-    commands: () => [],
-    tools: () => [],
-    commandOwner: () => undefined,
-    draws: () => [],
-    hearsTyping: () => false,
-    draw: async () => null,
-    signals: Stream.empty,
-    statuses: () => new Map(),
-    call: () => Effect.die("unused"),
-    streamState: () => Stream.empty,
-    problemOf: () => undefined,
-    provide: () => {},
-    statusChanges: Stream.empty,
     dispatch: async ({ e, core }) => {
       asked += 1;
       return { answer: await core({ ...e, text: "Water bed two" }, []), by: ["Swapper"] };
@@ -118,21 +106,9 @@ it.effect("asks mods once per message and sends the same again after that", () =
 
 it.effect("lets a mod refuse a command but not change it", () => {
   const layerHost = Layer.succeed(ModHost.ModHost, {
+    ...idleModHost,
     listens: () => true,
     hears: () => true,
-    commands: () => [],
-    tools: () => [],
-    commandOwner: () => undefined,
-    draws: () => [],
-    hearsTyping: () => false,
-    draw: async () => null,
-    signals: Stream.empty,
-    statuses: () => new Map(),
-    call: () => Effect.die("unused"),
-    streamState: () => Stream.empty,
-    problemOf: () => undefined,
-    provide: () => {},
-    statusChanges: Stream.empty,
     dispatch: async ({ e, core }) => ({
       answer: String(e.text).includes("secret")
         ? { deny: "Not that." }
@@ -151,21 +127,11 @@ it.effect("lets a mod refuse a command but not change it", () => {
 
 it.effect("runs a mod's command, which answers itself or says what to send", () => {
   const layerHost = Layer.succeed(ModHost.ModHost, {
+    ...idleModHost,
     listens: () => true,
     hears: () => true,
     commands: () => [{ mod: "beds", name: "water" }],
-    tools: () => [],
     commandOwner: (name) => (name === "water" ? { id: "beds", name: "Beds" } : undefined),
-    draws: () => [],
-    hearsTyping: () => false,
-    draw: async () => null,
-    signals: Stream.empty,
-    statuses: () => new Map(),
-    call: () => Effect.die("unused"),
-    streamState: () => Stream.empty,
-    problemOf: () => undefined,
-    provide: () => {},
-    statusChanges: Stream.empty,
     dispatch: async ({ event, e }) =>
       event === "command.run"
         ? {
@@ -190,6 +156,27 @@ it.effect("runs a mod's command, which answers itself or says what to send", () 
     assert.deepEqual(itemsAsSent([answered.message]), []);
     assert.strictEqual((yield* send("/water all")).message.text, "Water every bed");
     assert.strictEqual((yield* send("/watering")).answered, undefined);
+  }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
+});
+
+it.effect("runs a command that its mod adds only while the message is decided", () => {
+  let isStarted = false;
+  const layerHost = Layer.succeed(ModHost.ModHost, {
+    ...idleModHost,
+    // A mod that is starting may still have any hook.
+    listens: () => true,
+    commandOwner: () => (isStarted ? { id: "beds", name: "Beds" } : undefined),
+    dispatch: async ({ event, e, core }) => {
+      isStarted = true;
+      return event === "command.run"
+        ? { answer: { value: { text: "Watered" } }, by: ["Beds"] }
+        : { answer: await core(e, []), by: [] };
+    },
+  });
+  return Effect.gen(function* () {
+    const prompts = yield* makeModPrompts;
+    const sent = yield* prompts.apply({ ...message, text: "/water" }, delivery);
+    assert.strictEqual(sent.answered, "Beds: Watered");
   }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
 });
 
@@ -245,21 +232,9 @@ it.effect("restarts a turn with its steers as they were sent, without refused on
 
 it.effect("settles a refused steer, so it does not come back as a turn of its own", () => {
   const layerHost = Layer.succeed(ModHost.ModHost, {
+    ...idleModHost,
     listens: () => true,
     hears: () => true,
-    commands: () => [],
-    tools: () => [],
-    commandOwner: () => undefined,
-    draws: () => [],
-    hearsTyping: () => false,
-    draw: async () => null,
-    signals: Stream.empty,
-    statuses: () => new Map(),
-    call: () => Effect.die("unused"),
-    streamState: () => Stream.empty,
-    problemOf: () => undefined,
-    provide: () => {},
-    statusChanges: Stream.empty,
     dispatch: async () => ({ answer: { deny: "Not now." }, by: ["Guard"] }),
   });
   return Effect.gen(function* () {

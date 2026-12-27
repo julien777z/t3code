@@ -70,7 +70,11 @@ export const drawModRows = Effect.fn("drawModRows")(
     const drawings = yield* Effect.forEach(
       rows,
       Effect.fnUntraced(function* (row) {
-        const told = yield* describeRow(threadId, row);
+        // A row that cannot be read stays as it is, and the others are still drawn.
+        const told = yield* describeRow(threadId, row).pipe(
+          Effect.tapError((cause) => Effect.logDebug("A row could not be read for mods.", cause)),
+          Effect.orElseSucceed(() => null),
+        );
         if (told === null) return null;
         return yield* Effect.promise(() =>
           host.draw({ ...told, place: row.place, thread: threadId }),

@@ -112,6 +112,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ModHost from "../modHost/ModHost.ts";
+import { idleModHost } from "../modHost/ModHost.testkit.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
@@ -7171,67 +7172,92 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
   },
 );
 
-it.live("asks mods about a message while another thread in the checkout waits for one", () => {
-  const asked: Array<string> = [];
-  const layerMods = Layer.succeed(
-    ModHost.ModHost,
-    ModHost.ModHost.of({
-      listens: () => true,
-      hears: () => true,
-      commands: () => [],
-      tools: () => [],
-      commandOwner: () => undefined,
-      draws: () => [],
-      draw: async () => null,
-      signals: Stream.empty,
-      dispatch: ({ e }) => {
-        asked.push(String(e["text"]));
-        return new Promise(() => {});
-      },
-      statuses: () => new Map(),
-      call: () => Effect.die("unused"),
-      streamState: () => Stream.empty,
-      problemOf: () => undefined,
-      provide: () => {},
-      statusChanges: Stream.empty,
-    }),
-  );
-  return Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    for (const name of ["first", "second"]) {
-      const threadId = ThreadId.make(`runtime-mod-waits-${name}`);
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make(`${threadId}:create`),
-        threadId,
-        projectId: ProjectId.make("runtime-mod-waits-project"),
-        title: name,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
+it.live.each([
+  ["new", false],
+  // It never reached a provider, so the mods decide on it when it is resumed.
+  ["resumed", true],
+] as const)(
+  "settles a message while mods decide on a %s one in the same checkout",
+  ([, resumes]) => {
+    const asked: Array<string> = [];
+    const layerMods = Layer.succeed(
+      ModHost.ModHost,
+      ModHost.ModHost.of({
+        ...idleModHost,
+        listens: () => true,
+        hears: () => true,
+        dispatch: ({ e }) => {
+          asked.push(String(e["text"]));
+          return e["text"] === "second"
+            ? Promise.resolve({ answer: { deny: "Not now." }, by: ["Guard"] })
+            : new Promise(() => {});
+        },
+      }),
+    );
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const idOf = (name: string) => ThreadId.make(`runtime-mod-waits-${resumes}-${name}`);
+      const send = Effect.fnUntraced(function* (name: string, manualContinuationOfRunId?: RunId) {
+        const threadId = idOf(name);
+        const key = `${threadId}:${manualContinuationOfRunId === undefined ? "message" : "resume"}`;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(key),
+          threadId,
+          messageId: MessageId.make(key),
+          text: manualContinuationOfRunId === undefined ? name : "",
+          attachments: [],
+          ...(manualContinuationOfRunId === undefined ? {} : { manualContinuationOfRunId }),
+          dispatchMode: { type: "start_immediately" },
+        });
       });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make(`${threadId}:message`),
-        threadId,
-        messageId: MessageId.make(`${threadId}:message`),
-        text: name,
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      });
-      yield* worker.runOnce({ lane: "turns" }).pipe(Effect.forkScoped);
-      yield* Effect.promise(() => vi.waitUntil(() => asked.includes(name)));
-    }
-    assert.deepEqual(asked, ["first", "second"]);
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(Layer.fresh(layerTest).pipe(Layer.provideMerge(layerMods))),
-  );
-});
+      for (const name of ["first", "second"]) {
+        const threadId = idOf(name);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-mod-waits-project"),
+          title: name,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+      }
+      yield* send("first");
+      if (resumes) {
+        const { runs } = yield* orchestrator.getThreadProjection(idOf("first"));
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("runtime-mod-waits-stop"),
+          threadId: idOf("first"),
+          runId: runs[0]!.id,
+        });
+        yield* send("first", runs[0]!.id);
+      }
+      yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Effect.sync(() => asked.includes("first")).pipe(
+        Effect.filterOrFail((isAsked) => isAsked),
+        Effect.eventually,
+      );
+      yield* send("second");
+      yield* worker.drain().pipe(Effect.forkScoped);
+      // A start that held the checkout while its mods decide would keep this one from ending.
+      yield* orchestrator.getThreadProjection(idOf("second")).pipe(
+        Effect.filterOrFail(({ runs }) => runs[0]?.status !== "starting"),
+        Effect.eventually,
+      );
+      assert.deepEqual(asked, ["first", "second"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.fresh(layerTest).pipe(Layer.provideMerge(layerMods))),
+    );
+  },
+);

@@ -39,7 +39,13 @@ export function UiModStrips(props: {
         <UiModPendingNotice key={mod.id} environmentId={props.environmentId} mod={mod} />
       ))}
       {strips.map(({ id, name, height, revision, page, hasCode }) => (
-        <div key={id} data-ui-mod-strip={id} className="shrink-0" style={{ height }}>
+        // The conversation scrolls under it.
+        <div
+          key={id}
+          data-ui-mod-strip={id}
+          className="shrink-0 overflow-hidden rounded-xl bg-background/85 backdrop-blur-md"
+          style={{ height }}
+        >
           <UiModPageFrame
             key={page}
             revision={revision}

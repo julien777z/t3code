@@ -6801,7 +6801,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               payload.run.handlerType === "mcpTool" &&
               payload.run.source === "sessionFlags" &&
               payload.run.entries.some(({ text }) => text.includes(MOD_HOOK_SERVER)) &&
-              modHost?.hears("tool.call")
+              modHost?.checksTools()
             ) {
               // Codex runs a tool whose hook it could not call. No more may run unseen. A subagent's
               // turn is not always known here, so its parent's thread says it.
@@ -9749,7 +9749,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const mcpServerNames =
               config === undefined ? undefined : yield* withModHooks(codexMcpServerNames(config));
             const pinned = loadedConfig.get(threadId);
-            const needsMods = modHost?.hears("tool.call") === true && mcpSession !== undefined;
+            const needsMods = modHost?.checksTools() === true && mcpSession !== undefined;
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
@@ -9780,7 +9780,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
-            if (modHost?.hears("tool.call") === true && !loadedConfig.get(threadId)?.asksMods) {
+            if (modHost?.checksTools() === true && !loadedConfig.get(threadId)?.asksMods) {
               const modHooks = mcpServerNames?.modHooks ?? (yield* readModHooks);
               // A thread with a Codex that has no such hooks says so instead.
               if (modHooks !== "unsupported") {

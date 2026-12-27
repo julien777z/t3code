@@ -30,6 +30,17 @@ export function startBudget(limitMs: number, onSpent: () => void) {
 }
 export type Budget = ReturnType<typeof startBudget>;
 
+/** Says for each key whether it may go on: at most `limit` times in any `windowMs`. */
+export function makeRateLimit(limit: number, windowMs: number) {
+  const uses = new Map<string, ReadonlyArray<number>>();
+  return (key: string, now = Date.now()) => {
+    const recent = (uses.get(key) ?? []).filter((at) => at > now - windowMs);
+    if (recent.length >= limit) return false;
+    uses.set(key, [...recent, now]);
+    return true;
+  };
+}
+
 /** Calls `onFlood` when `count` is called more than `limit` times in one second. */
 export function startFloodGuard(limit: number, onFlood: () => void) {
   let second = 0;

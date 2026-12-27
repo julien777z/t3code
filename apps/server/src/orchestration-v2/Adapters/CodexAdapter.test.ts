@@ -70,6 +70,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import { codexHookAnswer } from "../../modHost/codexModHook.ts";
 import * as ModHost from "../../modHost/ModHost.ts";
+import { idleModHost } from "../../modHost/ModHost.testkit.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -3149,21 +3150,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   const provideGuard = Effect.provideService(
     ModHost.ModHost,
     ModHost.ModHost.of({
+      ...idleModHost,
       listens: () => true,
       hears: () => true,
-      commands: () => [],
-      tools: () => [],
-      commandOwner: () => undefined,
-      draws: () => [],
-      draw: async () => null,
-      signals: Stream.empty,
+      checksTools: () => true,
       dispatch: async () => ({ answer: { deny: "No weeds." }, by: ["Garden guard"] }),
-      statuses: () => new Map(),
-      problemOf: () => undefined,
-      provide: () => {},
-      statusChanges: Stream.empty,
-      call: () => Effect.die("unused"),
-      streamState: () => Stream.empty,
     }),
   );
 

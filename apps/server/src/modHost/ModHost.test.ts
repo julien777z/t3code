@@ -513,6 +513,88 @@ describe("ModHost", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("counts a mod that only checks calls among those that check tools", () =>
+    withHost(
+      {
+        checker: `export const register = (on) => on("tool.check", { tool: "Bash" }, () => ({ deny: "No." }));`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          yield* submit(host, "hello");
+          assert.isTrue(host.checksTools());
+          assert.isFalse(host.hears("tool.call"));
+        }),
+    ),
+  );
+
+  it.live("asks for a new drawing when what a mod shares changes, but not while it draws", () =>
+    withHost(
+      {
+        beds: `export const register = (on, $) => {
+          on("ui.render", { place: "tool" }, async ($, e) => {
+            $.state.update("draws", (n = 0) => n + 1);
+            const again = await $.ui.redraw().then(() => "asked", (error) => error.message);
+            return { type: "text", text: again };
+          });
+          on("ui.call", { name: "set" }, ($, e) => { $.state.set("wet", e.data); $.state.set("rain", e.data); });
+          on("ui.call", { name: "mark" }, ($) => { $.clock.after(300, () => $.ui.toast("Mark")); });
+        };`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          yield* submit(host, "hello");
+          const redraws: Array<string> = [];
+          yield* host.signals.pipe(
+            Stream.runForEach(({ type }) => Effect.sync(() => void redraws.push(type))),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          assert.deepEqual(yield* Effect.promise(() => host.draw({ place: "tool" })), {
+            type: "text",
+            text: "A drawing cannot ask to be drawn again.",
+          });
+          // It comes later than a redraw would.
+          const mark = Effect.gen(function* () {
+            const marked = yield* host.signals.pipe(
+              Stream.filter(({ type }) => type === "toast"),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            yield* host.call({ id: "beds", name: "mark" });
+            yield* Fiber.join(marked);
+          });
+          yield* mark;
+          assert.deepEqual(redraws, ["toast"]);
+          yield* host.call({ id: "beds", name: "set", data: true });
+          yield* mark;
+          assert.deepEqual(redraws, ["toast", "redraw", "toast"]);
+          yield* host.call({ id: "beds", name: "set", data: true });
+          yield* mark;
+          assert.deepEqual(redraws, ["toast", "redraw", "toast", "toast"]);
+        }).pipe(Effect.scoped),
+    ),
+  );
+
+  it.live("ends a mod that hangs before the server is gone", () =>
+    Effect.gen(function* () {
+      let pid = 0;
+      yield* withHost(
+        {
+          loop: `export const register = (on, $) => {
+            on("ui.call", { name: "hang" }, () => { setTimeout(() => { for (;;) {} }, 0); return process.pid; });
+          };`,
+        },
+        (host) =>
+          Effect.gen(function* () {
+            yield* submit(host, "hello");
+            pid = (yield* host.call({ id: "loop", name: "hang" })).value as number;
+          }),
+      );
+      assert.isAbove(pid, 0);
+      assert.throws(() => process.kill(pid, 0));
+    }),
+  );
+
   it.live("lets mods change T3 Code's instructions, and keeps them when an answer is none", () =>
     withHost(
       {

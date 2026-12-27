@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 const decode = Schema.decodeUnknownExit(UiModDrawing);
 const MAX_NODES = 300;
+const MAX_CHARS = 1_000_000;
 
 /** Every place, for a hook that names none. */
 export const PLACES: ReadonlyArray<UiModPlace> = ["tool", "message", "header", "menu"];
@@ -30,6 +31,9 @@ export function ownDrawing(
   }
   if (nodesOf(decoded.value).length > MAX_NODES) {
     throw new Error(`A drawing may hold at most ${MAX_NODES} elements.`);
+  }
+  if (JSON.stringify(decoded.value).length > MAX_CHARS) {
+    throw new Error("A drawing may hold at most 1 MB, pictures included.");
   }
   const passedOn = new Set(below === null ? [] : nodesOf(below).map(keyOf));
   const own = (node: UiModDrawing): UiModDrawing => {

@@ -168,7 +168,8 @@ export function UiModDrawn(props: {
   const [showsOriginal, setShowsOriginal] = useState(false);
   if (drawing === null) return props.children;
   // T3 Code draws nothing of its own in the header's place.
-  const isReplaced = props.row?.place !== "header" && !keepsOriginal(drawing);
+  const isHeader = props.row?.place === "header";
+  const isReplaced = !isHeader && !keepsOriginal(drawing);
   const isMessage = props.row?.place === "message";
   const inset = isMessage ? MESSAGE_INSET : 0;
   const original = isMessage ? (
@@ -177,7 +178,15 @@ export function UiModDrawn(props: {
     props.children
   );
   return (
-    <View layout={{ paddingLeft: inset, paddingRight: inset, paddingBottom: inset }}>
+    <View
+      layout={
+        isHeader
+          ? { padding: 8, paddingLeft: 12, paddingRight: 12, marginBottom: 8 }
+          : { paddingLeft: inset, paddingRight: inset, paddingBottom: inset }
+      }
+      // The conversation scrolls under it.
+      style={isHeader ? { background: theme.card, cornerRadius: 12 } : undefined}
+    >
       {isReplaced && showsOriginal ? (
         original
       ) : (

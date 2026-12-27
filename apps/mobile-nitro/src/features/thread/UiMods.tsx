@@ -26,8 +26,6 @@ import { UiModDrawn } from "./UiModDrawn.tsx";
 import { UiModSignals } from "./UiModSignals.tsx";
 import { UiModTyping } from "./UiModTyping.tsx";
 
-const HEADER_ROW = { place: "header" } as const;
-
 const NO_THREAD_ATOM = Atom.make(null);
 
 /**
@@ -117,6 +115,19 @@ export function UiModPageView(props: {
   );
 }
 
+/** What mods add to the thread's header, which has no room of its own for it. */
+function UiModHeader({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  return (
+    <UiModDrawn
+      threadRef={threadRef}
+      row={thread && { place: "header", title: thread.title, branch: thread.branch }}
+    >
+      {null}
+    </UiModDrawn>
+  );
+}
+
 /** Above the message box: edits waiting for the user, then the strips of the mods that are on. */
 export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
   const m = useMessages();
@@ -127,10 +138,7 @@ export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
   return (
     <>
       <UiModSignals threadRef={props.threadRef} />
-      {/* The app's header has no room of its own for it. */}
-      <UiModDrawn threadRef={props.threadRef} row={HEADER_ROW}>
-        {null}
-      </UiModDrawn>
+      <UiModHeader threadRef={props.threadRef} />
       {pending.map((mod) => (
         <Pressable
           key={mod.id}
@@ -150,7 +158,11 @@ export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
       ))}
       {useShownUiMods(environmentId).map(({ id, revision, strip, hasCode }) =>
         strip ? (
-          <View key={`${id}:${strip.page}`} layout={{ height: strip.height, marginBottom: 8 }}>
+          <View
+            key={`${id}:${strip.page}`}
+            layout={{ height: strip.height, marginBottom: 8, overflow: "hidden" }}
+            style={{ background: colors.card, cornerRadius: 12 }}
+          >
             <UiModPageView
               environmentId={environmentId}
               threadRef={props.threadRef}

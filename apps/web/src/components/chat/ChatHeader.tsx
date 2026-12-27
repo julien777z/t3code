@@ -53,9 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { UiModDrawn } from "../../uiMods/UiModDrawn";
-
-const UI_MOD_HEADER_ROW = { place: "header" } as const;
+import { UiModHeader } from "../../uiMods/UiModDrawn";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -489,11 +487,7 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
-      {isServerThread ? (
-        <UiModDrawn threadRef={activeThreadRef} row={UI_MOD_HEADER_ROW}>
-          {null}
-        </UiModDrawn>
-      ) : null}
+      {isServerThread ? <UiModHeader threadRef={activeThreadRef} /> : null}
     </div>
   );
 });

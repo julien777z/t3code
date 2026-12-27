@@ -7,13 +7,25 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { useThreadShell } from "../../state/entities";
 import { useShownUiMods, useUiMods } from "../../state/ui-mods";
 import { UiModDrawn } from "./UiModDrawn";
 import { UiModPageView } from "./UiModPageView";
 import { UiModSignals } from "./UiModSignals";
 import { UiModTyping } from "./UiModTyping";
 
-const HEADER_ROW = { place: "header" } as const;
+/** What mods add to the thread's header, which has no room of its own for it. */
+function UiModHeader({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const thread = useThreadShell(threadRef);
+  return (
+    <UiModDrawn
+      threadRef={threadRef}
+      row={thread && { place: "header", title: thread.title, branch: thread.branch }}
+    >
+      {null}
+    </UiModDrawn>
+  );
+}
 
 /** Above the message box: edits waiting for the user, then the strips of the mods that are on. */
 export function UiModStrips(props: {
@@ -31,10 +43,7 @@ export function UiModStrips(props: {
       {threadRef === null ? null : (
         <>
           <UiModSignals threadRef={threadRef} />
-          {/* The app's header has no room of its own for it. */}
-          <UiModDrawn threadRef={threadRef} row={HEADER_ROW}>
-            {null}
-          </UiModDrawn>
+          <UiModHeader threadRef={threadRef} />
         </>
       )}
       {pending.map((mod) => (
@@ -55,7 +64,11 @@ export function UiModStrips(props: {
       ))}
       {useShownUiMods(environmentId).map(({ id, name, revision, strip, hasCode }) =>
         strip ? (
-          <View key={`${id}:${strip.page}`} className="mb-2" style={{ height: strip.height }}>
+          <View
+            key={`${id}:${strip.page}`}
+            className="mb-2 overflow-hidden rounded-xl bg-card"
+            style={{ height: strip.height }}
+          >
             <UiModPageView
               environmentId={environmentId}
               threadRef={threadRef}

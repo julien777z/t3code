@@ -28,6 +28,7 @@ import { type StoredUiMod, uiModFailure, UiModService, UNREADABLE } from "../uiM
 import { forkParked } from "../serverActivation.ts";
 import { startBudget } from "./budget.ts";
 import { ownDrawing, PLACES } from "./modDrawing.ts";
+import { makeRateLimit } from "./budget.ts";
 import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
 
 /** What a hook is given, and may pass on changed. */
@@ -110,6 +111,8 @@ export class ModHost extends Context.Service<
     readonly listens: (event: string, e: ModEvent) => boolean;
     /** Whether a mod that is on has, or guards with, any hook for this event. */
     readonly hears: (event: string) => boolean;
+    /** Whether any mod checks tool calls, so a provider that lets nobody check must say so. */
+    readonly checksTools: () => boolean;
     /** Runs the event through the hooks of every mod that is on, then `core`. */
     readonly dispatch: (
       input: ModDispatch,
@@ -223,6 +226,9 @@ const SOUND_TYPES: Readonly<Record<string, string>> = {
   ".ogg": "audio/ogg",
   ".m4a": "audio/mp4",
 };
+const REDRAW_PAUSE = Duration.millis(100);
+const MAX_SHOWN = 10;
+const SHOWN_WINDOW_MS = 10_000;
 /** A row waits on the screen for it. */
 const DRAW_LIMIT_MS = 2_000;
 const MAX_ADDED = 32;
@@ -251,9 +257,26 @@ const make = Effect.gen(function* () {
   const setState = (mod: Running, state: UiModState) => {
     mod.state = state;
     void run(PubSub.publish(stateChanges, mod.id));
-    // What it draws may use what it shares.
-    if (placesOf(mod).length > 0) signal({ type: "redraw", mod: mod.id });
   };
+  /** Asks clients to draw a mod's rows again, once for all that it changes in a moment. */
+  const redrawing = new Set<UiModId>();
+  const redraw = (mod: Running) => {
+    if (placesOf(mod).length === 0 || redrawing.has(mod.id)) return;
+    redrawing.add(mod.id);
+    void run(Effect.sleep(REDRAW_PAUSE)).then(() => {
+      redrawing.delete(mod.id);
+      signal({ type: "redraw", mod: mod.id });
+    });
+  };
+  const mayShow = makeRateLimit(MAX_SHOWN, SHOWN_WINDOW_MS);
+  /** Toasts and sounds reach every screen, and a mod can ask for them in a loop. */
+  const checkShown = (mod: Running, what: string) => {
+    if (!mayShow(`${mod.id}\n${what}`)) {
+      throw new Error(`A mod may use ${what} ${MAX_SHOWN} times in ten seconds.`);
+    }
+  };
+  const isDrawing = (mod: Running, hook: number | undefined) =>
+    hook !== undefined && mod.hooks[hook]?.event === "ui.render";
   const signals = yield* PubSub.sliding<UiModSignal>(256);
   const signal = (value: UiModSignal) => void run(PubSub.publish(signals, value));
   const placesOf = (mod: Running) =>
@@ -331,6 +354,7 @@ const make = Effect.gen(function* () {
       await saveData(mod.kept);
     },
     "ui.toast": async (mod, [text, options]) => {
+      checkShown(mod, "$.ui.toast");
       const { tone } = asAnswer(options) ?? {};
       if (typeof text !== "string" || text.trim() === "") throw new Error("Pass the text.");
       signal({
@@ -346,8 +370,9 @@ const make = Effect.gen(function* () {
       if (typeof thread !== "string") throw new Error("Name a thread: { thread: id }.");
       signal({ type: "open", mod: mod.id, threadId: ThreadId.make(thread) });
     },
-    "ui.redraw": async (mod) => signal({ type: "redraw", mod: mod.id }),
+    "ui.redraw": async (mod) => redraw(mod),
     "audio.play": async (mod, [options]) => {
+      checkShown(mod, "$.audio.play");
       const { file } = asAnswer(options) ?? {};
       if (typeof file !== "string" || !path.isAbsolute(file)) {
         throw new Error("Pass { file }, the absolute path of an MP3, WAV, OGG or M4A file.");
@@ -452,17 +477,23 @@ const make = Effect.gen(function* () {
         },
         onLog: (text) => log(mod.id, text),
         // It crossed the process boundary as JSON.
-        onState: (key, value) => {
+        onState: (key, value, hook) => {
+          if (JSON.stringify(mod.state[key]) === JSON.stringify(value)) return;
           const state = { ...mod.state, [key]: value as Schema.Json };
           if (JSON.stringify(state).length > MAX_STORE_CHARS) {
             return log(mod.id, "A mod may share at most 1 MB of state. This change is left out.");
           }
           setState(mod, state);
+          // What it draws may use what it shares. A change made while drawing would never end.
+          if (!isDrawing(mod, hook)) redraw(mod);
         },
-        onRequest: ({ noun, method, args, event }) => {
+        onRequest: ({ noun, method, args, event, hook }) => {
           const answer = requests[`${noun}.${method}`];
           const provided = more.get(`${noun}.${method}`);
           if (mod.stopped) return Promise.reject(new Error("This version of the mod is over."));
+          if (`${noun}.${method}` === "ui.redraw" && isDrawing(mod, hook)) {
+            return Promise.reject(new Error("A drawing cannot ask to be drawn again."));
+          }
           if (provided !== undefined) return run(provided(mod, args, event));
           return answer === undefined
             ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
@@ -473,11 +504,15 @@ const make = Effect.gen(function* () {
     mod.process = started;
   };
 
-  const stop = (mod: Running) => {
+  /** Mods that were turned off and are still putting away what they opened. */
+  const stopping = new Set<Running>();
+  const stop = async (mod: Running) => {
     mod.stopped = true;
-    mod.process?.stop();
     mod.settled.resolve();
     running.delete(mod.id);
+    stopping.add(mod);
+    await mod.process?.stop();
+    stopping.delete(mod);
   };
 
   // Until the mods are read nobody knows what they guard, so events wait for that.
@@ -543,7 +578,7 @@ const make = Effect.gen(function* () {
     for (const [id, block] of unread) blocked.set(id, block);
     if (changed) void run(PubSub.publish(statusChanges, undefined));
     for (const mod of running.values()) {
-      if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
+      if (wanted.get(mod.id)?.code !== mod.code) void stop(mod);
     }
     for (const [id, { name, code }] of wanted) {
       const own = kept.get(id);
@@ -743,7 +778,13 @@ const make = Effect.gen(function* () {
     Effect.ignoreCause({ log: true }),
     forkParked,
   );
-  yield* Effect.addFinalizer(() => Effect.sync(() => [...running.values()].forEach(stop)));
+  // Waited for: a mod that hangs reads nothing, and only this process can end it.
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach([...running.values(), ...stopping], (mod) => Effect.promise(() => stop(mod)), {
+      concurrency: "unbounded",
+      discard: true,
+    }),
+  );
 
   const call: ModHost["Service"]["call"] = Effect.fn("ModHost.call")(function* (input) {
     const { id, name, data, threadId } = input;
@@ -845,6 +886,7 @@ const make = Effect.gen(function* () {
     streamState,
     listens,
     hears,
+    checksTools: () => hears("tool.call") || hears("tool.check"),
     dispatch,
     statuses: () => new Map([...running.values()].map(({ id, status }) => [id, status])),
   });

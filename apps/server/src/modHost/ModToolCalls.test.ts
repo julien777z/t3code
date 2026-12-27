@@ -1,10 +1,9 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { claudeToolHooks } from "./claudeToolHooks.ts";
 import type { ModAnswer, ModDispatch } from "./ModHost.ts";
+import { idleModHost } from "./ModHost.testkit.ts";
 import { makeModToolCalls } from "./ModToolCalls.ts";
 
 const callsThrough = (
@@ -13,22 +12,10 @@ const callsThrough = (
 ) =>
   makeModToolCalls(
     {
+      ...idleModHost,
       listens: () => true,
       hears: () => true,
-      commands: () => [],
-      tools: () => [],
-      commandOwner: () => undefined,
-      draws: () => [],
-      hearsTyping: () => false,
-      draw: async () => null,
-      signals: Stream.empty,
       dispatch: async (input) => ({ answer: await dispatch(input), by: [] }),
-      statuses: () => new Map(),
-      call: () => Effect.die("unused"),
-      streamState: () => Stream.empty,
-      problemOf: () => undefined,
-      provide: () => {},
-      statusChanges: Stream.empty,
     },
     ThreadId.make("thread-beds"),
     onChanged,
@@ -58,25 +45,13 @@ describe("makeModToolCalls", () => {
     let isHeard = true;
     const calls = makeModToolCalls(
       {
+        ...idleModHost,
         listens: () => isHeard,
         hears: () => true,
-        commands: () => [],
-        tools: () => [],
-        commandOwner: () => undefined,
-        draws: () => [],
-        hearsTyping: () => false,
-        draw: async () => null,
-        signals: Stream.empty,
         dispatch: async ({ e, core }) => ({
           answer: { ...(await core(e, [])), result: "held" },
           by: [],
         }),
-        statuses: () => new Map(),
-        call: () => Effect.die("unused"),
-        streamState: () => Stream.empty,
-        problemOf: () => undefined,
-        provide: () => {},
-        statusChanges: Stream.empty,
       },
       ThreadId.make("thread-beds"),
       () => {},

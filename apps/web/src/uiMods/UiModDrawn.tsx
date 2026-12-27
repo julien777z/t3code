@@ -6,6 +6,7 @@ import { type ReactNode, useState } from "react";
 
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
+import { useThreadShell } from "../state/entities";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useUiModDrawing } from "./uiModDrawingState";
@@ -165,12 +166,25 @@ export function UiModDrawn(props: {
       {isReplaced ? (
         <button
           type="button"
-          className="text-muted-foreground text-xs opacity-0 hover:text-foreground focus-visible:opacity-100 group-hover/drawn:opacity-100"
+          className="text-muted-foreground text-xs opacity-0 hover:text-foreground pointer-coarse:opacity-100 focus-visible:opacity-100 group-hover/drawn:opacity-100"
           onClick={() => setShowsOriginal((shown) => !shown)}
         >
           {showsOriginal ? <T>Show the mod's version</T> : <T>Show original</T>}
         </button>
       ) : null}
     </div>
+  );
+}
+
+/** What mods add to a thread's header. */
+export function UiModHeader({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const thread = useThreadShell(threadRef);
+  return (
+    <UiModDrawn
+      threadRef={threadRef}
+      row={thread && { place: "header", title: thread.title, branch: thread.branch }}
+    >
+      {null}
+    </UiModDrawn>
   );
 }

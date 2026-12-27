@@ -60,7 +60,7 @@ const makeInterface = (call) => {
       set: (key, value) => {
         const next = checkedValue(value);
         state.set(key, next);
-        send({ type: "state", key, value: next });
+        send({ type: "state", key, value: next, ...(call === undefined ? {} : { call }) });
         return next;
       },
       update: (key, change) => local.state.set(key, change(state.get(key))),
