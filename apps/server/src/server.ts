@@ -150,6 +150,7 @@ import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as ModHost from "./modHost/ModHost.ts";
+import * as ModThreads from "./modHost/ModThreads.ts";
 import * as UiMods from "./uiMods.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -865,6 +866,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  ModThreads.layer,
   Layer.effectDiscard(
     Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;

@@ -44,6 +44,18 @@ export interface ModDispatch {
   readonly only?: UiModId | undefined;
 }
 
+/** Answers `$.<noun>.<method>(...)`, by that name. `event` is what the asking hook was given. */
+export type ModRequests = Readonly<
+  Record<
+    string,
+    (
+      mod: UiModId,
+      args: ReadonlyArray<unknown>,
+      event: ModEvent | undefined,
+    ) => Effect.Effect<unknown, Error>
+  >
+>;
+
 export class ModHost extends Context.Service<
   ModHost,
   {
@@ -56,6 +68,8 @@ export class ModHost extends Context.Service<
     readonly statuses: () => ReadonlyMap<UiModId, ModStatus>;
     /** Why a mod that is on does not run. */
     readonly problemOf: (id: UiModId) => string | undefined;
+    /** Adds calls that `$` offers, from the parts of the server that can answer them. */
+    readonly provide: (requests: ModRequests) => void;
     /** Emits when a mod's code starts, stops or fails. */
     readonly statusChanges: Stream.Stream<void>;
     /** Runs a mod's `ui.call` hook for one of its pages and returns what the hook does. */
@@ -130,6 +144,7 @@ const make = Effect.gen(function* () {
   const log = (id: UiModId, text: string) =>
     void run(Effect.logInfo("mod log").pipe(Effect.annotateLogs({ mod: id, text })));
   const running = new Map<UiModId, Running>();
+  const more = new Map<string, ModRequests[string]>();
   const stateChanges = yield* PubSub.sliding<UiModId>(256);
   const setState = (mod: Running, state: UiModState) => {
     mod.state = state;
@@ -228,9 +243,11 @@ const make = Effect.gen(function* () {
           }
           setState(mod, state);
         },
-        onRequest: ({ noun, method, args }) => {
+        onRequest: ({ noun, method, args, event }) => {
           const answer = requests[`${noun}.${method}`];
+          const provided = more.get(`${noun}.${method}`);
           if (mod.stopped) return Promise.reject(new Error("This version of the mod is over."));
+          if (provided !== undefined) return run(provided(mod.id, args, event));
           return answer === undefined
             ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
             : answer(mod, args);
@@ -431,6 +448,9 @@ const make = Effect.gen(function* () {
   };
 
   return ModHost.of({
+    provide: (requests) => {
+      for (const [name, answer] of Object.entries(requests)) more.set(name, answer);
+    },
     problemOf: (id) => {
       const status = running.get(id)?.status;
       return status !== undefined && "reason" in status

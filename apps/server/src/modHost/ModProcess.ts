@@ -45,6 +45,8 @@ export interface ModProcessEvents {
     readonly noun: string;
     readonly method: string;
     readonly args: ReadonlyArray<unknown>;
+    /** What the hook that asks was given, if one does. */
+    readonly event: Payload | undefined;
   }) => Promise<unknown>;
 }
 
@@ -58,6 +60,7 @@ interface Call {
   readonly settle: (outcome: { readonly value?: unknown; readonly error?: string }) => void;
   readonly next: (e: Payload) => Promise<unknown>;
   budget: Budget;
+  readonly e: Payload;
 }
 
 export interface ModProcess {
@@ -159,6 +162,7 @@ export function startModProcess(
             noun: String(incoming.noun),
             method: String(incoming.method),
             args: Array.isArray(incoming.args) ? incoming.args : [],
+            event: call?.e,
           }),
         );
       case "answer":
@@ -196,6 +200,7 @@ export function startModProcess(
         const call: Call = {
           settle,
           next,
+          e,
           budget: startBudget(HOOK_LIMIT_MS, () => {
             // Not even its own recovery comes back when the process hangs.
             call.budget = startBudget(RECOVER_LIMIT_MS, () => goDown("The mod stopped answering."));
