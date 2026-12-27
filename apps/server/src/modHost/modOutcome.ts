@@ -3,7 +3,7 @@ import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orch
 type Outcome = OrchestrationV2ConversationMessage["modOutcome"];
 
 /**
- * A stored message as a provider may see it, or null when a mod refused it. Everything that hands
+ * A stored message as a provider may see it, or null when a mod refused or answered it. Everything that hands
  * a user's words to a provider goes through this: the stored text is what the user wrote.
  */
 export function messageAsSent<
@@ -11,7 +11,7 @@ export function messageAsSent<
 >(message: T): T | null {
   const { modOutcome: outcome } = message;
   if (outcome === undefined) return message;
-  if (outcome.refused !== undefined) return null;
+  if (outcome.refused !== undefined || outcome.answered !== undefined) return null;
   const text = [outcome.text ?? message.text, outcome.context]
     .filter((part) => part !== undefined)
     .join("\n\n");

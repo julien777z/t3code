@@ -757,6 +757,10 @@ export const layer: Layer.Layer<
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
               "type" | "title" | "input" | "output" | "exitCode"
+            >
+          | Pick<
+              Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
+              "type" | "title" | "message" | "level"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
         /** Checked right before the write; false leaves the run as it is. */
@@ -1385,10 +1389,15 @@ export const layer: Layer.Layer<
           });
         },
       );
-      const { message: providerMessage, refused } = yield* modPrompts.apply(
-        unsentResumeMessage ?? message,
-        { runId: run.id, nodeId: rootNode.id, saysRefusal: false },
-      );
+      const {
+        message: providerMessage,
+        refused,
+        answered,
+      } = yield* modPrompts.apply(unsentResumeMessage ?? message, {
+        runId: run.id,
+        nodeId: rootNode.id,
+        saysRefusal: false,
+      });
       if (refused !== undefined) {
         yield* writeBeforeStart({
           run,
@@ -1404,6 +1413,26 @@ export const layer: Layer.Layer<
             type: "error",
             title: "A mod refused this message",
             failure: makeProviderFailure({ class: "validation_error", message: refused }),
+          },
+        });
+        return;
+      }
+      if (answered !== undefined) {
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "answered-by-mod",
+          status: "completed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "system_notice",
+            title: null,
+            message: answered,
+            level: "info",
           },
         });
         return;
@@ -4090,6 +4119,24 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          // A mod may take minutes, or wait for a thread in this checkout, so its word on the
+          // message is had before this start holds anything others wait for.
+          if (modPrompts.mayDecide()) {
+            const { runs, messages } = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["runs", "messages"],
+              { runIds: [input.runId], messageRunIds: [input.runId], messageRoles: ["user"] },
+            );
+            const run = runs[0];
+            const message = messages.find(({ id }) => id === run?.userMessageId);
+            if (run?.status === "starting" && message !== undefined) {
+              yield* modPrompts.apply(message, {
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                saysRefusal: false,
+              });
+            }
+          }
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(

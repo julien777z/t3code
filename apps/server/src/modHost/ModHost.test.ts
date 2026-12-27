@@ -320,6 +320,53 @@ describe("ModHost", () => {
       ),
   );
 
+  it.live("offers what a mod adds while it runs, and lets only that mod answer", () =>
+    withHost(
+      {
+        beds: `export const register = async (on, $) => {
+          await $.command.register({ name: "water", description: "Water a bed", hint: "<bed>" });
+          await $.tool.register({ name: "count_beds", description: "Counts the beds" });
+          on("command.run", { command: "water" }, ($, e) => ({ text: "Watered " + e.args }));
+        }`,
+        other: `export const register = async (on, $) => {
+          await $.command.register({ name: "water" });
+          on("command.run", () => ({ text: "Not mine" }));
+        }`,
+        greedy: `export const register = (on, $) => $.command.register({ name: "compact" });`,
+      },
+      (host, mods) =>
+        Effect.gen(function* () {
+          yield* submit(host, "hello");
+          assert.deepEqual(host.commands(), [
+            { mod: "beds", name: "water", description: "Water a bed", hint: "<bed>" },
+          ]);
+          assert.deepEqual(
+            host.tools().map(({ mod, name, inputSchema }) => ({ mod, name, inputSchema })),
+            [
+              {
+                mod: "beds",
+                name: "count_beds",
+                inputSchema: { type: "object", properties: {} },
+              },
+            ],
+          );
+          assert.include(host.problemOf("greedy")?.summary, "cannot be replaced");
+          const { answer } = yield* Effect.promise(() =>
+            host.dispatch({
+              event: "command.run",
+              e: { command: "water", args: "bed one" },
+              core: async () => ({ deny: "nobody" }),
+              only: "beds",
+            }),
+          );
+          assert.deepEqual(answer, { value: { text: "Watered bed one" } });
+          yield* mods.setEnabled({ id: "beds", enabled: false });
+          yield* Effect.promise(() => expect.poll(() => host.commands()[0]?.mod).toBe("other"));
+          assert.deepEqual(host.tools(), []);
+        }),
+    ),
+  );
+
   it.live("tells a mod why the server refused what it asked", () =>
     withHost(
       {

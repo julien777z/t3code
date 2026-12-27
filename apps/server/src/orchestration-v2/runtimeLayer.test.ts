@@ -111,6 +111,7 @@ import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ModHost from "../modHost/ModHost.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
@@ -7169,3 +7170,64 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+it.live("asks mods about a message while another thread in the checkout waits for one", () => {
+  const asked: Array<string> = [];
+  const layerMods = Layer.succeed(
+    ModHost.ModHost,
+    ModHost.ModHost.of({
+      listens: () => true,
+      hears: () => true,
+      commands: () => [],
+      tools: () => [],
+      dispatch: ({ e }) => {
+        asked.push(String(e["text"]));
+        return new Promise(() => {});
+      },
+      statuses: () => new Map(),
+      call: () => Effect.die("unused"),
+      streamState: () => Stream.empty,
+      problemOf: () => undefined,
+      provide: () => {},
+      statusChanges: Stream.empty,
+    }),
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    for (const name of ["first", "second"]) {
+      const threadId = ThreadId.make(`runtime-mod-waits-${name}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("runtime-mod-waits-project"),
+        title: name,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:message`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.runOnce({ lane: "turns" }).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => vi.waitUntil(() => asked.includes(name)));
+    }
+    assert.deepEqual(asked, ["first", "second"]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.fresh(layerTest).pipe(Layer.provideMerge(layerMods))),
+  );
+});

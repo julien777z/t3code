@@ -9759,6 +9759,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const modHooks = mcpServerNames?.modHooks ?? (yield* readModHooks);
               // A thread with a Codex that has no such hooks says so instead.
               if (modHooks !== "unsupported") {
+                // Its version is read once, at its start. The next message starts another.
+                if (client.modHooks === "unknown") {
+                  yield* retireAppServer("Its version could not be read.");
+                }
                 const why = "problem" in modHooks ? ` ${modHooks.problem}` : "";
                 return yield* toProtocolError(
                   `A mod checks tool calls, and Codex could not be set up to ask it.${why} Send the message again, or turn the mod off in Settings > Mods.`,

@@ -82,6 +82,8 @@ import {
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
+import * as ModTools from "./modTools.ts";
+import * as ModHost from "../modHost/ModHost.ts";
 import { codexHookAnswer, MOD_HOOK_HEADER, MOD_HOOK_TOOL } from "../modHost/codexModHook.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
@@ -1850,14 +1852,17 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
     return McpToolExposure.make(
-      () =>
-        server.tools.map(({ tool, annotations }) => ({
+      () => [
+        ...server.tools.map(({ tool, annotations }) => ({
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
+        ...(host === undefined ? [] : ModTools.modToolList(host)),
+      ],
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -2060,6 +2065,31 @@ const registerModHook = Effect.fn("McpHttpServer.registerModHook")(function* () 
   });
 });
 
+/** Tools that the user's mods add. They come and go while the server runs. */
+const layerModTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
+    if (host === undefined) return;
+    const server = yield* McpServer.McpServer;
+    yield* McpServer.registerToolSource({
+      list: Effect.sync(() =>
+        ModTools.modToolList(host).map(
+          ({ name, description, inputSchema }) =>
+            new McpSchema.Tool({ name, description, inputSchema }),
+        ),
+      ),
+      owns: (name) => name.startsWith(ModTools.MOD_TOOL_PREFIX),
+      call: (name, input) => ModTools.callModTool(host, name, input),
+    });
+    yield* host.statusChanges.pipe(
+      Stream.map(() => JSON.stringify(host.tools())),
+      Stream.changes,
+      Stream.runForEach(() => server.notifications["notifications/tools/list_changed"]({})),
+      Effect.forkScoped,
+    );
+  }),
+);
+
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
@@ -2164,7 +2194,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerModTools, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

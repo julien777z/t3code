@@ -44,6 +44,8 @@ export interface ModDispatch {
   readonly signal?: AbortSignal | undefined;
   /** Asks this mod alone. */
   readonly only?: UiModId | undefined;
+  /** What all hooks together may take, for work that is meant to take long. */
+  readonly limitMs?: number | undefined;
 }
 
 export interface ModProblem {
@@ -75,6 +77,22 @@ export type ModRequests = Readonly<
   >
 >;
 
+export interface ModCommand {
+  readonly mod: UiModId;
+  /** What follows the slash. */
+  readonly name: string;
+  readonly description?: string;
+  /** What to type after it. */
+  readonly hint?: string;
+}
+
+export interface ModTool {
+  readonly mod: UiModId;
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: Readonly<Record<string, unknown>>;
+}
+
 export class ModHost extends Context.Service<
   ModHost,
   {
@@ -86,12 +104,16 @@ export class ModHost extends Context.Service<
     readonly dispatch: (
       input: ModDispatch,
     ) => Promise<{ readonly answer: ModAnswer; readonly by: ReadonlyArray<string> }>;
+    /** The commands mods added, one per name. */
+    readonly commands: () => ReadonlyArray<ModCommand>;
+    /** The tools mods added for agents. */
+    readonly tools: () => ReadonlyArray<ModTool>;
     readonly statuses: () => ReadonlyMap<UiModId, ModStatus>;
     /** Why a mod that is on does not run: in a line for its user, and in full for its author. */
     readonly problemOf: (id: UiModId) => ModProblem | undefined;
     /** Adds calls that `$` offers, from the parts of the server that can answer them. */
     readonly provide: (requests: ModRequests) => void;
-    /** Emits when a mod's code starts, stops or fails. */
+    /** Emits when a mod's code starts, stops, fails, or adds a command or tool. */
     readonly statusChanges: Stream.Stream<void>;
     /** Runs a mod's `ui.call` hook for one of its pages and returns what the hook does. */
     readonly call: (input: UiModCallInput) => Effect.Effect<UiModCallResult, UiModError>;
@@ -152,7 +174,34 @@ interface Running {
   settled: ReturnType<typeof Promise.withResolvers<void>>;
   readonly kept: Kept;
   state: UiModState;
+  /** What this run of its code added, by name. */
+  readonly commands: Map<string, ModCommand>;
+  readonly tools: Map<string, ModTool>;
 }
+
+const COMMAND_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+/** What T3 Code or its clients run themselves. */
+const RESERVED_COMMANDS: ReadonlySet<string> = new Set([
+  "compact",
+  "model",
+  "wrapped",
+  "secret",
+  "side",
+  "btw",
+  "fork",
+  "plan",
+  "default",
+  "clear",
+  "usage-limits",
+]);
+const MAX_ADDED = 32;
+const TOO_MANY = `A mod may add at most ${MAX_ADDED} of these.`;
+const MAX_SCHEMA_CHARS = 20_000;
+const shortText = <Key extends string>(key: Key, value: unknown) =>
+  typeof value === "string" && value.trim() !== ""
+    ? ({ [key]: value.trim().slice(0, 200) } as { readonly [K in Key]: string })
+    : {};
 
 const asAnswer = (value: unknown): ModAnswer | null =>
   typeof value === "object" && value !== null ? (value as ModAnswer) : null;
@@ -233,6 +282,43 @@ const make = Effect.gen(function* () {
       mod.kept.data = { ...mod.kept.data, store };
       await saveData(mod.kept);
     },
+    "command.register": async (mod, [options]) => {
+      const { name, description, hint } = asAnswer(options) ?? {};
+      if (typeof name !== "string" || !COMMAND_NAME.test(name) || RESERVED_COMMANDS.has(name)) {
+        throw new Error(
+          "Name a command in up to 32 lowercase letters, digits and hyphens. T3 Code's own cannot be replaced.",
+        );
+      }
+      if (mod.commands.size >= MAX_ADDED && !mod.commands.has(name)) throw new Error(TOO_MANY);
+      mod.commands.set(name, {
+        mod: mod.id,
+        name,
+        ...shortText("description", description),
+        ...shortText("hint", hint),
+      });
+      setStatus(mod, mod.status);
+    },
+    "tool.register": async (mod, [options]) => {
+      const { name, description, inputSchema } = asAnswer(options) ?? {};
+      if (typeof name !== "string" || !TOOL_NAME.test(name)) {
+        throw new Error("Name a tool in up to 40 lowercase letters, digits and underscores.");
+      }
+      if (typeof description !== "string" || description.trim() === "") {
+        throw new Error("Describe the tool: agents decide by that when to call it.");
+      }
+      const schema = asAnswer(inputSchema) ?? { type: "object", properties: {} };
+      if (schema.type !== "object" || JSON.stringify(schema).length > MAX_SCHEMA_CHARS) {
+        throw new Error('A tool\'s inputSchema is a JSON Schema of type "object", up to 20 KB.');
+      }
+      if (mod.tools.size >= MAX_ADDED && !mod.tools.has(name)) throw new Error(TOO_MANY);
+      mod.tools.set(name, {
+        mod: mod.id,
+        name,
+        description: description.slice(0, 2_000),
+        inputSchema: schema,
+      });
+      setStatus(mod, mod.status);
+    },
   };
 
   const launch = (mod: Running) => {
@@ -241,6 +327,8 @@ const make = Effect.gen(function* () {
       ...("reason" in mod.status ? { reason: mod.status.reason } : {}),
     });
     setState(mod, {});
+    mod.commands.clear();
+    mod.tools.clear();
     const { id, name, code } = mod;
     const started = startModProcess(
       { id, name, code },
@@ -384,6 +472,8 @@ const make = Effect.gen(function* () {
         settled: Promise.withResolvers<void>(),
         kept: own,
         state: {},
+        commands: new Map(),
+        tools: new Map(),
       };
       running.set(id, mod);
       launch(mod);
@@ -427,7 +517,14 @@ const make = Effect.gen(function* () {
         [...mod.hooks, ...missingGuards(mod)].some((hook) => hook.event === event),
     );
 
-  const dispatch: ModHost["Service"]["dispatch"] = async ({ event, e, core, signal, only }) => {
+  const dispatch: ModHost["Service"]["dispatch"] = async ({
+    event,
+    e,
+    core,
+    signal,
+    only,
+    limitMs = EVENT_LIMIT_MS,
+  }) => {
     await startedUp.promise;
     if (!started) {
       return {
@@ -468,7 +565,7 @@ const make = Effect.gen(function* () {
     const stopped = new AbortController();
     const abort = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
     // One budget for all hooks of the event. What `core` takes is not theirs.
-    const budget = startBudget(EVENT_LIMIT_MS, () => stopped.abort());
+    const budget = startBudget(limitMs, () => stopped.abort());
     const runCore = async (input: ModEvent) => {
       budget.pause();
       try {
@@ -580,7 +677,23 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** What the mods that run added, in the order of their ids. */
+  const added = <A>(of: (mod: Running) => ReadonlyMap<string, A>) =>
+    [...running.values()]
+      .filter((mod) => mod.status.state === "running")
+      .toSorted((left, right) => (left.id < right.id ? -1 : 1))
+      .flatMap((mod) => [...of(mod).values()]);
+
   return ModHost.of({
+    // The first mod to add a command keeps it.
+    commands: () => [
+      ...new Map(
+        added((mod) => mod.commands)
+          .toReversed()
+          .map((command) => [command.name, command]),
+      ).values(),
+    ],
+    tools: () => added((mod) => mod.tools),
     provide: (requests) => {
       for (const [name, answer] of Object.entries(requests)) more.set(name, answer);
     },

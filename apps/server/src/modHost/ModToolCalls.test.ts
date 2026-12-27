@@ -15,6 +15,8 @@ const callsThrough = (
     {
       listens: () => true,
       hears: () => true,
+      commands: () => [],
+      tools: () => [],
       dispatch: async (input) => ({ answer: await dispatch(input), by: [] }),
       statuses: () => new Map(),
       call: () => Effect.die("unused"),
@@ -44,6 +46,35 @@ describe("makeModToolCalls", () => {
     await expect.poll(() => seen.length).toBe(2);
     expect(seen).toEqual([{ result: "wet" }, { deny: "The tool did not run." }]);
     expect(await calls.after("call-2", "late", false)).toEqual({});
+  });
+
+  it("lets go of an older call whose id a model uses again", async () => {
+    let isHeard = true;
+    const calls = makeModToolCalls(
+      {
+        listens: () => isHeard,
+        hears: () => true,
+        commands: () => [],
+        tools: () => [],
+        dispatch: async ({ e, core }) => ({
+          answer: { ...(await core(e, [])), result: "held" },
+          by: [],
+        }),
+        statuses: () => new Map(),
+        call: () => Effect.die("unused"),
+        streamState: () => Stream.empty,
+        problemOf: () => undefined,
+        provide: () => {},
+        statusChanges: Stream.empty,
+      },
+      ThreadId.make("thread-beds"),
+      () => {},
+    );
+    await calls.before(water);
+    isHeard = false;
+    expect(await calls.before(water)).toEqual({});
+    expect(calls.holds(water.id)).toBe(false);
+    expect(await calls.after(water.id, "wet", false)).toEqual({});
   });
 
   it("leaves a tool's own fields of the same names alone, and tells the user of a change", async () => {

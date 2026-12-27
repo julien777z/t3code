@@ -708,6 +708,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    readonly modHooks?: "unknown" | "unsupported";
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -738,9 +739,15 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     clientFactory: {
       open: () =>
         Effect.succeed(
-          options.windowsShellThreads === undefined
+          options.windowsShellThreads === undefined && options.modHooks === undefined
             ? fake.client
-            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+            : {
+                ...fake.client,
+                ...(options.windowsShellThreads === undefined
+                  ? {}
+                  : { windowsShellThreads: options.windowsShellThreads }),
+                ...(options.modHooks === undefined ? {} : { modHooks: options.modHooks }),
+              },
         ),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
@@ -3144,6 +3151,8 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     ModHost.ModHost.of({
       listens: () => true,
       hears: () => true,
+      commands: () => [],
+      tools: () => [],
       dispatch: async () => ({ answer: { deny: "No weeds." }, by: ["Garden guard"] }),
       statuses: () => new Map(),
       problemOf: () => undefined,
@@ -3267,6 +3276,29 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         const before = turnsStarted();
         yield* Effect.exit(thread.turn("work"));
         assert.strictEqual(turnsStarted() > before, isStarted);
+      }
+    }).pipe(Effect.scoped, provideGuard, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("starts Codex again when its version is unknown, and goes on when it is too old", () =>
+    Effect.gen(function* () {
+      for (const modHooks of ["unknown", "unsupported"] as const) {
+        const scenario = `codex-mods-${modHooks}`;
+        yield* giveMcpSession(ThreadId.make(`thread-${scenario}`));
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario,
+          modHooks,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "completed" }),
+          },
+        });
+        const outcome = yield* Effect.exit(thread.turn("work"));
+        const isStarted = controller.requests().some(({ method }) => method === "turn/start");
+        assert.strictEqual(isStarted, modHooks === "unsupported");
+        assert.strictEqual(Exit.isSuccess(outcome), isStarted);
+        // A session whose events ended is opened anew for the next message.
+        if (!isStarted) yield* Effect.flip(Stream.runDrain(harness.session.events));
       }
     }).pipe(Effect.scoped, provideGuard, Effect.provide(layerAdapterTest)),
   );

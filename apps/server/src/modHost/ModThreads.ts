@@ -2,6 +2,7 @@ import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { UiModId } from "@t3tools/contracts/uiMod";
@@ -31,6 +32,7 @@ const ENDED: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
 ]);
 const MAX_MESSAGES = 200;
 const MAX_TEXT = 100_000;
+const MAX_LINE = 4_000;
 /** A mod that answers each turn with a message would keep an agent working for ever. */
 const MAX_SENDS = 20;
 const SENDS_WINDOW_MS = 10 * 60_000;
@@ -48,12 +50,35 @@ function makeOnce() {
   };
 }
 
+const TOOL_ITEMS: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+]);
+/** What a finished tool did, as far as every provider tells it. */
+const detailOf = (item: OrchestrationV2TurnItem) => {
+  switch (item.type) {
+    case "command_execution":
+      return { command: item.input, exitCode: item.exitCode };
+    case "file_change":
+      return { file: item.fileName };
+    case "dynamic_tool":
+      return { tool: item.toolName };
+    default:
+      return {};
+  }
+};
+
 /**
  * What mods hear of committed events. A finished turn or message is stored again later, for its
  * checkpoint or by a mod itself, so each is told once, and only if it ended after `since`.
  */
 export function makeModEvents(since: DateTime.Utc) {
   const once = makeOnce();
+  /** What mods last heard of each thread. */
+  const threads = new Map<string, string>();
   const isNews = (completedAt: DateTime.Utc | null) =>
     completedAt !== null && DateTime.isGreaterThanOrEqualTo(completedAt, since);
   return (
@@ -70,10 +95,43 @@ export function makeModEvents(since: DateTime.Utc) {
         ? { event: "turn.end", e: { ...e, status } }
         : undefined;
     }
-    if (event.type !== "turn-item.updated" || event.payload.status !== "completed") {
-      return undefined;
+    if ("archivedAt" in event.payload) {
+      const { id, projectId, title, branch, archivedAt, settledAt, deletedAt } = event.payload;
+      const e = {
+        thread: id,
+        project: projectId,
+        title,
+        branch,
+        archived: archivedAt !== null,
+        settled: settledAt !== null,
+        deleted: deletedAt !== null,
+      };
+      // Threads are stored again for much that a mod cannot see here.
+      const now = JSON.stringify(e);
+      if (threads.get(id) === now) return undefined;
+      threads.set(id, now);
+      if (threads.size > MAX_REMEMBERED) threads.delete(threads.keys().next().value!);
+      return { event: "thread.changed", e };
     }
+    if (event.type === "subagent.updated") {
+      const { id, threadId, runId, title, prompt, status, startedAt } = event.payload;
+      const isNew = startedAt !== null && DateTime.isGreaterThanOrEqualTo(startedAt, since);
+      return status === "running" && isNew && once(`spawn:${id}`)
+        ? { event: "agent.spawn", e: { thread: threadId, turn: runId, agent: id, title, prompt } }
+        : undefined;
+    }
+    if (event.type !== "turn-item.updated") return undefined;
     const item = event.payload;
+    if (TOOL_ITEMS.has(item.type)) {
+      const { id, threadId, runId, title, status, completedAt } = item;
+      if (status !== "completed" && status !== "failed") return undefined;
+      if (!isNews(completedAt) || !once(`tool:${id}`)) return undefined;
+      return {
+        event: "tool.done",
+        e: { thread: threadId, turn: runId, kind: item.type, title, status, ...detailOf(item) },
+      };
+    }
+    if (item.status !== "completed") return undefined;
     if (item.type !== "user_message" && item.type !== "assistant_message") return undefined;
     if (item.type === "assistant_message" && item.streaming) return undefined;
     if (!isNews(item.completedAt) || !once(`message:${item.id}`)) return undefined;
@@ -113,6 +171,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const random = yield* SecureRandom.SecureRandom;
   const maySend = makeSendLimit();
+  const mayAppend = makeSendLimit();
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -261,6 +320,31 @@ const make = Effect.gen(function* () {
       });
       // The message only says that no user typed it.
       yield* addNotice(run, `mod-sent:${id}`, `The mod ${name} sent a message to this thread.`);
+    }),
+    "session.append": Effect.fn("ModThreads.session_append")(function* (
+      { id: mod, name }: ModHost.ModCaller,
+      args: ReadonlyArray<unknown>,
+      event: ModHost.ModEvent | undefined,
+    ) {
+      const [text, options] = args;
+
+      if (typeof text !== "string" || text.trim() === "" || text.length > MAX_LINE) {
+        return yield* uiModFailure(mod, `Pass the line as text of up to ${MAX_LINE} characters.`);
+      }
+      const thread = yield* threadOf(
+        mod,
+        (options as { thread?: unknown } | undefined)?.thread,
+        event,
+      );
+      if (!mayAppend(mod, thread.id, yield* Clock.currentTimeMillis)) {
+        return yield* uiModFailure(mod, `A mod may add ${MAX_SENDS} lines in ten minutes.`);
+      }
+      const { runs } = yield* threads.getThreadRecords(thread.id, ["runs"]);
+      const latest = runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+      if (latest === undefined) {
+        return yield* uiModFailure(mod, "The thread has no messages yet.");
+      }
+      yield* addNotice(latest, `mod-line:${yield* random.uuidV4()}`, `${name}: ${text}`);
     }),
     "turn.abort": Effect.fn("ModThreads.turn_abort")(function* (
       { id: mod }: ModHost.ModCaller,

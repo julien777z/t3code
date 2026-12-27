@@ -1817,6 +1817,8 @@ const OrchestrationV2ModOutcome = Schema.Struct({
   context: Schema.optional(Schema.String),
   /** Why it was not sent. */
   refused: Schema.optional(Schema.String),
+  /** What a mod's command answered. No provider got the message. */
+  answered: Schema.optional(Schema.String),
 });
 
 export const OrchestrationV2ConversationMessage = Schema.Struct({

@@ -74,6 +74,8 @@ it.effect("asks mods once per message and sends the same again after that", () =
   const layerHost = Layer.succeed(ModHost.ModHost, {
     listens: () => true,
     hears: () => true,
+    commands: () => [],
+    tools: () => [],
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
@@ -113,6 +115,8 @@ it.effect("lets a mod refuse a command but not change it", () => {
   const layerHost = Layer.succeed(ModHost.ModHost, {
     listens: () => true,
     hears: () => true,
+    commands: () => [],
+    tools: () => [],
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
@@ -132,6 +136,44 @@ it.effect("lets a mod refuse a command but not change it", () => {
       prompts.apply({ ...message, id: MessageId.make(text), text }, delivery);
     assert.strictEqual((yield* send("/compact")).message.text, "/compact");
     assert.strictEqual((yield* send("/review the secret plan")).refused, "Not that.");
+  }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
+});
+
+it.effect("runs a mod's command, which answers itself or says what to send", () => {
+  const layerHost = Layer.succeed(ModHost.ModHost, {
+    listens: () => false,
+    hears: () => false,
+    commands: () => [{ mod: "beds", name: "water" }],
+    tools: () => [],
+    statuses: () => new Map(),
+    call: () => Effect.die("unused"),
+    streamState: () => Stream.empty,
+    problemOf: () => undefined,
+    provide: () => {},
+    statusChanges: Stream.empty,
+    dispatch: async ({ event, e, core }) =>
+      event === "command.run"
+        ? {
+            answer: {
+              value:
+                e["args"] === "all"
+                  ? { prompt: "Water every bed" }
+                  : { text: `Watered ${String(e["args"])}` },
+            },
+            by: ["Beds"],
+          }
+        : { answer: await core(e, []), by: [] },
+  });
+  return Effect.gen(function* () {
+    const prompts = yield* makeModPrompts;
+    const send = (text: string) =>
+      prompts.apply({ ...message, id: MessageId.make(text), text }, delivery);
+    const answered = yield* send("/water bed one");
+    assert.strictEqual(answered.answered, "Beds: Watered bed one");
+    // No provider ever hears of it.
+    assert.deepEqual(itemsAsSent([answered.message]), []);
+    assert.strictEqual((yield* send("/water all")).message.text, "Water every bed");
+    assert.strictEqual((yield* send("/watering")).message.modOutcome, undefined);
   }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
 });
 
@@ -189,6 +231,8 @@ it.effect("settles a refused steer, so it does not come back as a turn of its ow
   const layerHost = Layer.succeed(ModHost.ModHost, {
     listens: () => true,
     hears: () => true,
+    commands: () => [],
+    tools: () => [],
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,

@@ -182,6 +182,7 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import { withModCommands } from "./modHost/modCommands.ts";
 import * as ModHost from "./modHost/ModHost.ts";
 import * as UiMods from "./uiMods.ts";
 import { decideUiMod } from "./UiModApprovalWrites.ts";
@@ -2400,9 +2401,12 @@ export const layerServerConfigWsRpc = (options: {
           },
           { concurrency: "unbounded" },
         );
-        const commandProviders = loadOptions.usageLimitsCommand
-          ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
-          : currentProviders;
+        const commandProviders = withModCommands(
+          loadOptions.usageLimitsCommand
+            ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
+            : currentProviders,
+          modStatuses.commands(),
+        );
         const providers = loadOptions.workspaceSnapshotsOnDemand
           ? withoutWorkspaceSnapshots(
               commandProviders,
@@ -2651,10 +2655,12 @@ export const layerServerConfigWsRpc = (options: {
               return { providers: [] };
             }
             if (input.workspaceSnapshotsOnDemand !== true) return { providers };
-            const commandProviders =
+            const commandProviders = withModCommands(
               input.usageLimitsCommand === true
                 ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
-                : providers;
+                : providers,
+              modStatuses.commands(),
+            );
             if (instanceId === undefined || cwd === undefined) {
               return { providers: withoutWorkspaceSnapshots(commandProviders) };
             }
@@ -2761,6 +2767,15 @@ export const layerServerConfigWsRpc = (options: {
                 (providers, sources) =>
                   usageLimitsCommand ? withUsageLimitsCommands(providers, sources) : providers,
               ).pipe(
+                (updates) =>
+                  Stream.zipLatestWith(
+                    updates,
+                    Stream.concat(Stream.make(undefined), modStatuses.statusChanges).pipe(
+                      Stream.map(() => modStatuses.commands()),
+                      Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
+                    ),
+                    withModCommands,
+                  ),
                 (updates) =>
                   canManageProviders
                     ? Stream.zipLatestWith(

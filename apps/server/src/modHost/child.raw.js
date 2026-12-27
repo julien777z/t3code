@@ -153,7 +153,7 @@ async function start({ id, name, code }) {
     if (typeof module.register !== "function") {
       throw new Error("The code must export a function named register(on).");
     }
-    await module.register(register, {});
+    await module.register(register, makeInterface());
     send({
       type: "ready",
       hooks: hooks.map(({ event, matcher, recover }) => ({

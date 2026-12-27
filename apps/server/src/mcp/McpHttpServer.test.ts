@@ -64,6 +64,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import { MOD_HOOK_HEADER, MOD_HOOK_TOOL } from "../modHost/codexModHook.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -1982,9 +1983,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, exposure?: "deferred" | "deferred-proxy") =>
+      const session = (
+        token: string,
+        exposure?: "deferred" | "deferred-proxy",
+        extra: Record<string, string> = {},
+      ) =>
         Effect.gen(function* () {
           const headers = {
+            ...extra,
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
             ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
@@ -2068,6 +2074,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "schedule_task",
         "small_budget_tool",
       ]);
+      // Codex's hook sees its one tool, and nobody else can call it.
+      const hook = yield* session(otherToken, undefined, { [MOD_HOOK_HEADER]: "1" });
+      expect(yield* hook.listed).toEqual([MOD_HOOK_TOOL]);
+      expect((yield* hook.call(MOD_HOOK_TOOL, {})).result?.content?.[0]?.text).toContain("deny");
+      expect((yield* other.call(MOD_HOOK_TOOL, {})).result).toBeUndefined();
+      expect((yield* proxying.call("tool_call", { name: MOD_HOOK_TOOL })).error?.message).toContain(
+        "Cannot invoke",
+      );
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
         ok: true,

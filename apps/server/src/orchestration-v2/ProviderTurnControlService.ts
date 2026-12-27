@@ -449,7 +449,7 @@ export const layer: Layer.Layer<
                   }),
               ),
             );
-          if (prompt.refused !== undefined) return;
+          if (prompt.refused !== undefined || prompt.answered !== undefined) return;
           const message = withMessageReferences(prompt.message, loaded.session.value, false);
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,

@@ -381,6 +381,23 @@ const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";
 
+/**
+ * What a tool from outside T3 Code's own toolkits needs before it acts for the environment's owner:
+ * the same as `writesEnvironment`.
+ */
+export const assertWritesEnvironment = (what: string) =>
+  orchestratingCaller.pipe(
+    Effect.tap((caller) => assertNotLinked(caller, what)),
+    Effect.tap((caller) =>
+      assertFullAccessNamingLink(
+        caller,
+        `To ${what} takes a live full-access/default calling thread or a full-access client.`,
+        what,
+      ),
+    ),
+    Effect.asVoid,
+  );
+
 /** Recheck after waits before writing; caller modes may have changed. */
 export const writesEnvironment = <P, A, E, R>(
   handle: (

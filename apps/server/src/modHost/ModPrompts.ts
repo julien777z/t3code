@@ -14,6 +14,9 @@ import { messageAsSent } from "./modOutcome.ts";
 type Message = OrchestrationV2ConversationMessage;
 type Outcome = NonNullable<Message["modOutcome"]>;
 
+const COMMAND_LIMIT_MS = 10 * 60_000;
+const MAX_ANSWER_CHARS = 20_000;
+
 /** The run a message goes into, for the line in the thread that says what a mod did. */
 interface Delivery {
   readonly runId: RunId;
@@ -22,8 +25,10 @@ interface Delivery {
   readonly saysRefusal: boolean;
 }
 
-function noticeOf({ by, text, context, refused }: Outcome, saysRefusal: boolean) {
+function noticeOf({ by, text, context, refused, answered }: Outcome, saysRefusal: boolean) {
   const names = by.join(", ");
+  // A run that a command answers says so itself.
+  if (answered !== undefined) return saysRefusal ? answered : undefined;
   if (refused !== undefined) {
     return saysRefusal ? `${names} refused this message: ${refused}` : undefined;
   }
@@ -50,6 +55,12 @@ const eventOf = (message: Message) => ({
   from: message.createdBy,
 });
 
+/** The command a message starts with, and what follows it. */
+const readCommand = (text: string) => {
+  const match = /^\s*\/([^\s/]+)(?:\s+([\s\S]*))?$/u.exec(text);
+  return match ? { name: match[1]!, args: (match[2] ?? "").trim() } : undefined;
+};
+
 /**
  * Runs `prompt.submit` once for each message, right before a provider gets it. The outcome is
  * stored on the message first, so a retry, a restart or a handoff sends the same again and the
@@ -61,38 +72,79 @@ export const makeModPrompts = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-  /** Whether a mod may still change or refuse this message. */
+  /** The mod whose command this message runs. */
+  const commandOf = (message: Message) => {
+    const command = readCommand(message.text);
+    const added = host?.commands().find(({ name }) => name === command?.name);
+    return command && added ? { ...command, mod: added.mod } : undefined;
+  };
+
+  /** Whether a mod may still change, answer or refuse this message. */
   const isWaiting = (message: Message) =>
     host !== undefined &&
     isPrompt(message) &&
     message.modOutcome === undefined &&
-    host.listens("prompt.submit", eventOf(message));
+    (commandOf(message) !== undefined || host.listens("prompt.submit", eventOf(message)));
+
+  /** Runs a mod's own command. It answers in the thread, or says what to send the agent. */
+  const runCommand = async (
+    modHost: ModHost.ModHost["Service"],
+    message: Message,
+    { mod, name, args }: NonNullable<ReturnType<typeof commandOf>>,
+    signal: AbortSignal,
+  ): Promise<ModHost.ModAnswer> => {
+    const { answer, by } = await modHost.dispatch({
+      event: "command.run",
+      e: { command: name, args, thread: message.threadId, from: message.createdBy },
+      core: async () => ({ deny: `The mod does not answer /${name}.` }),
+      signal,
+      only: mod,
+      limitMs: COMMAND_LIMIT_MS,
+    });
+    const value =
+      typeof answer.value === "object" && answer.value !== null
+        ? (answer.value as ModHost.ModAnswer)
+        : { text: answer.value };
+    const names = { by };
+    const refused = answer.deny ?? value.deny;
+    if (refused !== undefined) return { ...names, deny: refused };
+    if (typeof value["prompt"] === "string") return { ...names, prompt: value["prompt"] };
+    const text = typeof value["text"] === "string" ? value["text"] : "Done.";
+    return { ...names, answered: `${by.join(", ")}: ${text}`.slice(0, MAX_ANSWER_CHARS) };
+  };
 
   const decide = Effect.fn("ModPrompts.decide")(function* (
     message: Message,
     { runId, nodeId, saysRefusal }: Delivery,
   ) {
     if (host === undefined || !isWaiting(message)) return message.modOutcome;
-    const { answer, by } = yield* Effect.promise((signal) =>
+    const command = commandOf(message);
+    const { answer, by: changedBy } = yield* Effect.promise((signal) =>
       host.dispatch({
         event: "prompt.submit",
         e: eventOf(message),
-        core: async ({ text, context }) => ({ text, context }),
+        core: async ({ text, context }) =>
+          command === undefined ? { text, context } : runCommand(host, message, command, signal),
         signal,
       }),
     );
-    const { deny, text, context } = answer;
+    const { deny, text, context, answered, prompt } = answer;
+    const by = command !== undefined && Array.isArray(answer.by) ? answer.by : changedBy;
     const modOutcome: Outcome = {
       by,
       ...(deny !== undefined
         ? { refused: deny }
-        : // Providers run a command only as it was typed, so a mod may refuse one but not change it.
-          isSlashCommandMessage(message)
-          ? {}
-          : {
-              ...(typeof text === "string" && text !== message.text ? { text } : {}),
-              ...(typeof context === "string" && context !== "" ? { context } : {}),
-            }),
+        : command !== undefined
+          ? typeof prompt === "string"
+            ? { text: prompt }
+            : { answered: String(answered) }
+          : // Providers run a command only as it was typed, so a mod may refuse one but not change it.
+            isSlashCommandMessage(message)
+            ? {}
+            : {
+                ...(typeof text === "string" && text !== message.text ? { text } : {}),
+                ...(typeof context === "string" && context !== "" ? { context } : {}),
+              }),
     };
     const now = yield* DateTime.now;
     const { threadId } = message;
@@ -135,7 +187,7 @@ export const makeModPrompts = Effect.gen(function* () {
                   ...row,
                   modOutcome,
                   // A pending steer counts as unread, and would come back as a turn of its own.
-                  ...(saysRefusal && modOutcome.refused !== undefined
+                  ...(saysRefusal && messageAsSent({ ...message, modOutcome }) === null
                     ? { status: "completed" as const, completedAt: now, updatedAt: now }
                     : {}),
                 },
@@ -178,13 +230,20 @@ export const makeModPrompts = Effect.gen(function* () {
   });
 
   return {
+    /** Whether any mod has a say in messages, so callers can skip the reads. */
+    mayDecide: () =>
+      host !== undefined && (host.hears("prompt.submit") || host.commands().length > 0),
     isWaiting,
-    /** The message as the provider gets it, or why a mod refused it. */
+    /** The message as the provider gets it, or why a mod refused it, or a command's answer. */
     apply: Effect.fn("ModPrompts.apply")(function* (message: Message, delivery: Delivery) {
       const outcome = yield* decide(message, delivery);
-      if (outcome === undefined) return { message, refused: undefined };
+      if (outcome === undefined) return { message, refused: undefined, answered: undefined };
       const decided = { ...message, modOutcome: outcome };
-      return { message: messageAsSent(decided) ?? decided, refused: outcome.refused };
+      return {
+        message: messageAsSent(decided) ?? decided,
+        refused: outcome.refused,
+        answered: outcome.answered,
+      };
     }),
   };
 });

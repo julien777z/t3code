@@ -150,6 +150,7 @@ import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as ModHost from "./modHost/ModHost.ts";
+import * as ModServices from "./modHost/ModServices.ts";
 import * as ModThreads from "./modHost/ModThreads.ts";
 import * as UiMods from "./uiMods.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -866,6 +867,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  ModServices.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   ModThreads.layer.pipe(
     Layer.provide(
       Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStoreV2.layer, IdAllocator.layer),

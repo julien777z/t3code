@@ -58,6 +58,44 @@ describe("makeModEvents", () => {
     expect(hear(reply("a", { streaming: true }))).toBeUndefined();
     expect(hear(reply("old", { completedAt: earlier }))).toBeUndefined();
   });
+
+  it("tells what threads, subagents and tools did, once each", () => {
+    const hear = makeModEvents(since);
+    const thread = (title: string, settledAt: unknown = null) =>
+      ({
+        type: "thread.metadata-updated",
+        payload: {
+          id: "thread-beds",
+          projectId: "garden",
+          title,
+          branch: null,
+          archivedAt: null,
+          settledAt,
+          deletedAt: null,
+        },
+      }) as unknown as OrchestrationV2DomainEvent;
+    expect(hear(thread("Beds"))?.e).toMatchObject({ title: "Beds", settled: false });
+    expect(hear(thread("Beds"))).toBeUndefined();
+    expect(hear(thread("Beds", later))?.event).toBe("thread.changed");
+
+    const agent = (status: string) =>
+      ({
+        type: "subagent.updated",
+        payload: { id: "agent-1", threadId: "thread-beds", runId: "one", status, startedAt: since },
+      }) as unknown as OrchestrationV2DomainEvent;
+    expect(hear(agent("pending"))).toBeUndefined();
+    expect(hear(agent("running"))?.event).toBe("agent.spawn");
+    expect(hear(agent("running"))).toBeUndefined();
+
+    const command = { type: "command_execution", input: "water bed one", exitCode: 1 };
+    expect(hear(reply("tool", { ...command, status: "running" }))).toBeUndefined();
+    expect(hear(reply("tool", { ...command, status: "failed" }))?.e).toMatchObject({
+      kind: "command_execution",
+      command: "water bed one",
+      exitCode: 1,
+    });
+    expect(hear(reply("tool", { ...command, status: "failed" }))).toBeUndefined();
+  });
 });
 
 describe("makeSendLimit", () => {
