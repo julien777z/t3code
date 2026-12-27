@@ -75,6 +75,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  PI_T3_MOD_TOOL_CALL,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
@@ -1803,6 +1804,60 @@ describe("PiAdapter", () => {
         status: "failed",
         result: toolError,
       });
+    }),
+  );
+
+  piTest(
+    "runs tool calls through the user's mods, without showing the question",
+    Effect.gen(function* () {
+      const ended: Array<unknown> = [];
+      const { fake, harness, thread } = yield* openPi().pipe(
+        Effect.updateService(ProviderHost.ProviderHost, (host) => ({
+          ...host,
+          modToolCalls: (_threadId, onChanged) => ({
+            before: async ({ id, input }) => {
+              if (input["command"] === "weed") return { deny: "No weeds." };
+              onChanged({ id, notice: "Gardener changed this bash call" });
+              return { input: { command: "water bed two" } };
+            },
+            after: async (_id, result) => ({
+              result: `${String(result)}, dried`,
+              context: "Done.",
+            }),
+            holds: (id) => id === "call-1",
+            end: (whose) => ended.push(whose),
+          }),
+        })),
+      );
+      yield* beginTurn(thread, fake);
+      const ask = Effect.fnUntraced(function* (question: Record<string, unknown>) {
+        yield* fake.emit(pi.input("mods", PI_T3_MOD_TOOL_CALL, JSON.stringify(question)));
+        const { value } = yield* fake.takeRequest("extension_ui_response");
+        return JSON.parse(String(value)) as unknown;
+      });
+      const bash = (id: string, command: string) => ({ id, tool: "bash", input: { command } });
+      assert.deepEqual(yield* ask(bash("call-0", "weed")), { deny: "No weeds.", held: false });
+      yield* fake.emit(pi.toolStart("call-1", "bash", { command: "water bed one" }));
+      assert.deepEqual(yield* ask(bash("call-1", "water bed one")), {
+        input: { command: "water bed two" },
+        held: true,
+      });
+      const content = [{ type: "text", text: "wet" }];
+      assert.deepEqual(yield* ask({ id: "call-1", content, isError: false }), {
+        content: [
+          { type: "text", text: "wet, dried" },
+          { type: "text", text: "Done." },
+        ],
+      });
+      const notice = yield* awaitItem(harness, "system_notice");
+      assert.strictEqual(notice.message, "Gardener changed this bash call");
+      yield* fake.emit(pi.toolEnd("call-1", "bash", textResult("wet, dried")));
+      yield* awaitItem(harness, "command_execution", (item) => item.status === "completed");
+      assert.deepEqual(ended, [{ id: "call-1" }]);
+
+      // Without a call to name, there is no telling what may run.
+      yield* fake.emit(pi.input("mods", PI_T3_MOD_TOOL_CALL, "{}"));
+      assert.isTrue((yield* fake.takeRequest("extension_ui_response"))["cancelled"]);
     }),
   );
 

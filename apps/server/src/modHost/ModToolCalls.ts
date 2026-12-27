@@ -1,27 +1,13 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ModToolCalls,
+  ModToolNotice,
+  ToolCall,
+} from "@t3tools/provider-core/server/modToolCalls";
 
 import type { ModAnswer, ModEvent, ModHost } from "./ModHost.ts";
 
-type Input = Readonly<Record<string, unknown>>;
-
-export interface ToolCall {
-  readonly id: string;
-  readonly tool: string;
-  readonly input: Input;
-  /** The subagent that asked. Without it, the thread's own agent. */
-  readonly agentId?: string | undefined;
-}
-
-/** What a provider does before the tool: refuse, run it with other input, or nothing. */
-export type BeforeTool = { readonly deny: string } | { readonly input?: Input };
-
-/** What changes after the tool ran. */
-export interface AfterTool {
-  readonly result?: unknown;
-  readonly context?: string;
-  /** The tool ran, and a mod keeps its result from the agent. */
-  readonly withheld?: string;
-}
+type Input = ToolCall["input"];
 
 const eventOf = (threadId: ThreadId, { id, tool, input }: ToolCall): ModEvent => ({
   ...input,
@@ -50,9 +36,8 @@ const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.st
 export function makeModToolCalls(
   host: ModHost["Service"],
   threadId: ThreadId,
-  /** Tells the user what a mod did to a call, which its row does not show. */
-  onChanged: (change: { readonly id: string; readonly notice: string }) => void,
-) {
+  onChanged: (change: ModToolNotice) => void,
+): ModToolCalls {
   const parked = new Map<
     string,
     {
@@ -64,7 +49,8 @@ export function makeModToolCalls(
   >();
 
   return {
-    before: async (call: ToolCall, signal?: AbortSignal): Promise<BeforeTool> => {
+    holds: (id) => parked.has(id),
+    before: async (call, signal) => {
       const e = eventOf(threadId, call);
       if (!host.listens("tool.call", e)) return {};
       const ran = Promise.withResolvers<ModAnswer>();
@@ -96,7 +82,7 @@ export function makeModToolCalls(
       });
       return { input };
     },
-    after: async (id: string, result: unknown, isError: boolean): Promise<AfterTool> => {
+    after: async (id, result, isError) => {
       const call = parked.get(id);
       if (call === undefined) return {};
       parked.delete(id);
@@ -116,19 +102,23 @@ export function makeModToolCalls(
         });
       }
       return {
-        ...(deny === undefined ? {} : { withheld: deny }),
         ...(typeof context === "string" ? { context } : {}),
-        ...(deny !== undefined || same(answer.result, result) ? {} : { result: answer.result }),
+        ...(deny !== undefined
+          ? { result: `The tool ran, and a mod withheld its result: ${deny}` }
+          : same(answer.result, result)
+            ? {}
+            : { result: answer.result }),
       };
     },
-    /** Ends what is left of one agent's calls, or of everyone's when the session is over. */
-    end: (whose: { readonly agentId: string | undefined } | "everyone") => {
+    end: (whose) => {
       for (const [id, { ran, call }] of parked) {
-        if (whose !== "everyone" && whose.agentId !== call.agentId) continue;
+        const meant =
+          whose === "everyone" ||
+          ("id" in whose ? whose.id === id : whose.agentId === call.agentId);
+        if (!meant) continue;
         parked.delete(id);
         ran.resolve({ deny: "The tool did not run." });
       }
     },
   };
 }
-export type ModToolCalls = ReturnType<typeof makeModToolCalls>;

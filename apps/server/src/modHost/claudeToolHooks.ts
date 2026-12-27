@@ -1,6 +1,6 @@
 import type { HookCallbackMatcher, HookEvent } from "@anthropic-ai/claude-agent-sdk";
 
-import type { ModToolCalls } from "./ModToolCalls.ts";
+import type { ModToolCalls } from "@t3tools/provider-core/server/modToolCalls";
 
 // Above the sixty seconds all hooks of one call share, and the ten a mod has to start.
 const TIMEOUT_SECONDS = 90;
@@ -74,18 +74,9 @@ export function claudeToolHooks(
           async (input) => {
             if (input.hook_event_name !== "PostToolUse") return {};
             const { hook_event_name: hookEventName, tool_response: response } = input;
-            const { result, context, withheld } = await calls.after(
-              input.tool_use_id,
-              response,
-              false,
-            );
-            const text =
-              withheld === undefined
-                ? typeof result === "string"
-                  ? result
-                  : undefined
-                : `The tool ran, and a mod withheld its result: ${withheld}`;
-            const output = text === undefined ? result : (withText(response, text) ?? text);
+            const { result, context } = await calls.after(input.tool_use_id, response, false);
+            const output =
+              typeof result === "string" ? (withText(response, result) ?? result) : result;
             return output === undefined && context === undefined
               ? {}
               : {

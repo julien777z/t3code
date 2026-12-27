@@ -42,6 +42,9 @@ type InputHook = (
   ctx: { ui: { notify: (message: string, level: string) => void } },
 ) => Promise<{ action: string; text: string; images?: ReadonlyArray<unknown> } | undefined>;
 
+/** What T3 answers about a tool call when no mod has a say in it. */
+const noMods = async (_title: string, _question: string) => "{}";
+
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
@@ -514,12 +517,13 @@ describe("Pi tool discovery permissions", () => {
     });
     const hook = handlers.get("tool_call") as (
       event: { toolName: string; input: unknown },
-      ctx: { cwd: string; ui: { confirm: () => Promise<boolean> } },
+      ctx: { cwd: string; ui: { input: typeof noMods; confirm: () => Promise<boolean> } },
     ) => Promise<{ block: true } | undefined>;
     let confirmations = 0;
     const ctx = {
       cwd,
       ui: {
+        input: noMods,
         confirm: async () => {
           confirmations++;
           return false;
@@ -546,11 +550,12 @@ describe("Pi tool discovery permissions", () => {
       const bridge = await loadMcpBridge({ modern: true, runtimeMode });
       const hook = bridge.handlers.get("tool_call") as unknown as (
         event: { toolName: string; input: unknown },
-        ctx: { ui: { confirm: (title: string) => Promise<boolean> } },
+        ctx: { ui: { input: typeof noMods; confirm: (title: string) => Promise<boolean> } },
       ) => Promise<{ block: true; reason: string } | undefined>;
       const confirmations: string[] = [];
       const ctx = {
         ui: {
+          input: noMods,
           confirm: async (title: string) => {
             confirmations.push(title);
             return false;
@@ -591,6 +596,7 @@ describe("Pi tool discovery permissions", () => {
       ctx: {
         signal: AbortSignal;
         ui: {
+          input: typeof noMods;
           confirm: (
             title: string,
             detail: string,
@@ -617,6 +623,7 @@ describe("Pi tool discovery permissions", () => {
     const ctx = {
       signal: controller.signal,
       ui: {
+        input: noMods,
         confirm: async (title: string, _detail: string, options: { signal: AbortSignal }) => {
           assert.strictEqual(options.signal, controller.signal);
           confirmations.push(title);
@@ -645,11 +652,14 @@ describe("Pi tool discovery permissions", () => {
     const bridge = await loadMcpBridge({ runtimeMode: "approval-required" });
     const hook = bridge.handlers.get("tool_call") as unknown as (
       event: { toolName: string; input: unknown },
-      ctx: { ui: { confirm: (title: string, detail: string) => Promise<boolean> } },
+      ctx: {
+        ui: { input: typeof noMods; confirm: (title: string, detail: string) => Promise<boolean> };
+      },
     ) => Promise<{ block: true; reason: string } | undefined>;
     const details: string[] = [];
     const ctx = {
       ui: {
+        input: noMods,
         confirm: async (_title: string, detail: string) => {
           details.push(detail);
           return true;
@@ -665,6 +675,57 @@ describe("Pi tool discovery permissions", () => {
     assert.notEqual(first, second);
     assert.match(first!, /\n\.\.\. \d+ more characters not shown \(sha256 [0-9a-f]{64}\)$/);
     assert.equal(short, JSON.stringify({ command: "ls" }, null, 2));
+  });
+
+  it("asks the mods first, then the user about what they made of the call", async () => {
+    const bridge = await loadMcpBridge({ runtimeMode: "approval-required" });
+    const before = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolCallId: string; toolName: string; input: Record<string, unknown> },
+      ctx: unknown,
+    ) => Promise<{ block: true; reason: string } | undefined>;
+    const after = bridge.handlers.get("tool_result") as unknown as (
+      event: { toolCallId: string; content: unknown; isError: boolean },
+      ctx: unknown,
+    ) => Promise<{ content: ReadonlyArray<{ text: string }> } | undefined>;
+    const asked: Array<string> = [];
+    const ctxWith = (answer: string | undefined) => ({
+      ui: {
+        input: async (_title: string, question: string) => {
+          asked.push(question);
+          return answer;
+        },
+        confirm: async (_title: string, detail: string) => {
+          asked.push(detail);
+          return true;
+        },
+      },
+    });
+    const call = () => ({ toolCallId: "call-1", toolName: "bash", input: { command: "one" } });
+    const result = {
+      toolCallId: "call-1",
+      content: [{ type: "text", text: "wet" }],
+      isError: false,
+    };
+
+    const refused = await before(call(), ctxWith(JSON.stringify({ deny: "No watering." })));
+    assert.deepInclude(refused, { block: true, reason: "No watering." });
+    assert.isTrue((await before(call(), ctxWith(undefined)))?.block);
+    assert.isUndefined(await after(result, ctxWith(undefined)));
+
+    asked.length = 0;
+    const changed = call();
+    const answer = JSON.stringify({ input: { command: "two" }, held: true });
+    assert.isUndefined(await before(changed, ctxWith(answer)));
+    assert.deepEqual({ ...changed.input }, { command: "two" });
+    assert.include(asked[0], '"one"');
+    assert.include(asked[1], '"two"');
+
+    const replaced = JSON.stringify({ content: [{ type: "text", text: "dry" }] });
+    assert.strictEqual((await after(result, ctxWith(replaced)))?.content[0]?.text, "dry");
+    // Nobody waits for it any more.
+    assert.isUndefined(await after(result, ctxWith(replaced)));
+    await before(call(), ctxWith(answer));
+    assert.include((await after(result, ctxWith(undefined)))?.content[0]?.text, "did not say");
   });
 });
 

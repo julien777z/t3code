@@ -619,7 +619,46 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       );
   };
 
+  // Calls a mod waits to hear the result of.
+  const heldByMods = new Set<string>();
+  const askMods = async (ctx: ExtensionContext, question: Record<string, unknown>) => {
+    const answer = await ctx.ui.input(
+      piMcpConfig.MOD_TOOL_CALL,
+      JSON.stringify(question),
+      ctx.signal === undefined ? {} : { signal: ctx.signal },
+    );
+    return answer === undefined ? undefined : (JSON.parse(answer) as Record<string, unknown>);
+  };
+
+  pi.on("tool_result", async (event, ctx) => {
+    if (!heldByMods.delete(event.toolCallId)) return;
+    const { toolCallId: id, content, isError } = event;
+    const answer = await askMods(ctx, { id, content, isError });
+    if (answer === undefined) {
+      const text = "The tool ran. T3 Code's mods did not say whether you may see the result.";
+      return { content: [{ type: "text", text }], isError: true };
+    }
+    return Array.isArray(answer.content) ? { content: answer.content } : undefined;
+  });
+
   pi.on("tool_call", async (event, ctx) => {
+    // First, so that the user is asked about what will run.
+    const answer = await askMods(ctx, {
+      id: event.toolCallId,
+      tool: event.toolName,
+      input: event.input,
+    });
+    if (answer === undefined || typeof answer.deny === "string") {
+      const reason = answer?.deny ?? "T3 Code's mods did not answer.";
+      return { block: true, reason: String(reason) };
+    }
+    if (typeof answer.input === "object" && answer.input !== null) {
+      const input: Record<string, unknown> = event.input;
+      for (const key of Object.keys(input)) delete input[key];
+      Object.assign(input, answer.input);
+    }
+    if (answer.held === true) heldByMods.add(event.toolCallId);
+
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;

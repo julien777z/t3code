@@ -227,7 +227,6 @@ export const readUiMods = Effect.fn("uiMods.read")(function* (
       break;
     }
     const mod = readRecord(paths.uiModsDir, id, approvals);
-    if (mod?.unreadable) yield* Effect.logWarning("a mod's file cannot be read", { mod: id });
     if (mod !== null) mods.push(mod);
   }
   return mods;
@@ -584,28 +583,26 @@ const make = Effect.gen(function* () {
   const store = yield* makeUiModStore(paths);
   const changes = yield* PubSub.sliding<{ seq: number; mods: ReadonlyArray<StoredUiMod> }>(1);
   const published = yield* Ref.make<{ seq: number; mods: ReadonlyArray<StoredUiMod> } | null>(null);
-  /** Whether the last read missed something, so it has to be tried again. */
-  const incomplete = yield* Ref.make(false);
+  /** What the last read missed, so it has to be tried again. */
+  const missed = yield* Ref.make("");
+  const setMissed = Effect.fnUntraced(function* (now: string) {
+    if ((yield* Ref.getAndSet(missed, now)) !== now && now !== "") {
+      yield* Effect.logWarning("some mods cannot be read, and stay as last read", { missed: now });
+    }
+  });
   const pathMissing = yield* Ref.make(false);
   // Changes and reads take turns, so clients never see a change half made.
   const turns = yield* Semaphore.make(1);
 
   const refresh = Effect.gen(function* () {
     const previous = yield* Ref.get(published);
-    yield* Ref.set(incomplete, true);
     const read = yield* readUiMods(paths, Ref.set(pathMissing, true)).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.catch((error) =>
-        previous === null
-          ? Effect.fail(error)
-          : Effect.as(Effect.logWarning("the mods stay as they were last read", error), null),
-      ),
+      Effect.tapError(({ message }) => setMissed(message)),
+      Effect.catch((error) => (previous === null ? Effect.fail(error) : Effect.succeed(null))),
     );
     if (read === null) return previous!;
-    yield* Ref.set(
-      incomplete,
-      read.some(({ unreadable }) => unreadable),
-    );
+    yield* setMissed(read.flatMap(({ id, unreadable }) => (unreadable ? [id] : [])).join(", "));
     const mods = read.map((mod) =>
       mod.unreadable ? (previous?.mods.find(({ id }) => id === mod.id) ?? mod) : mod,
     );
@@ -621,10 +618,10 @@ const make = Effect.gen(function* () {
     run(store).pipe(Effect.ensuring(Effect.ignore(refresh, { log: true })), turns.withPermits(1));
 
   yield* fs.makeDirectory(uiModsDir, { recursive: true }).pipe(Effect.ignoreCause({ log: true }));
-  yield* Effect.ignore(refreshed, { log: true });
+  yield* Effect.ignore(refreshed);
   yield* Effect.sleep(REREAD_AFTER).pipe(
-    Effect.andThen(Ref.get(incomplete)),
-    Effect.flatMap((again) => (again ? Effect.ignoreCause(refreshed) : Effect.void)),
+    Effect.andThen(Ref.get(missed)),
+    Effect.flatMap((some) => (some !== "" ? Effect.ignoreCause(refreshed) : Effect.void)),
     Effect.forever,
     Effect.forkScoped,
   );

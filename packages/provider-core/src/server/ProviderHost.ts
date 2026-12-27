@@ -10,6 +10,7 @@ import type * as Stream from "effect/Stream";
 
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
+import type { MakeModToolCalls } from "./modToolCalls.ts";
 
 export interface ProviderHostPaths {
   readonly cwd: string;
@@ -60,6 +61,8 @@ export class ProviderHost extends Context.Service<
      * T3CODE_THREAD_ID show under its thread. Call the returned function when it stops.
      */
     readonly trackAgent?: () => () => void;
+    /** Runs a thread's tool calls through the user's mods. Without it, there are none. */
+    readonly modToolCalls?: MakeModToolCalls<ThreadId>;
     readonly credentials: (
       namespace: string,
       bindingId: string,

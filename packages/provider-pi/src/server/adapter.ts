@@ -107,6 +107,7 @@ import {
   T3_PI_CACHE_SESSION_ID_ENV,
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_COMPACTION_POINT_STATUS,
+  PI_T3_MOD_TOOL_CALL,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
@@ -2000,6 +2001,59 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         );
       });
 
+      const runFork = Effect.runForkWith(yield* Effect.context<never>());
+      const modToolCalls = host.modToolCalls?.(input.threadId, ({ id, notice }) => {
+        runFork(
+          sessionEventPermit
+            .withPermits(1)(
+              Effect.suspend(() => {
+                const turn = openTools.get(id.split(":")[0]!) ?? extensionOutputTurn(threadState);
+                return turn === null
+                  ? Effect.void
+                  : emitSystemNotice(turn, `mod:${id}`, notice, "info");
+              }),
+            )
+            .pipe(Effect.ignoreCause({ log: true })),
+        );
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => modToolCalls?.end("everyone")));
+
+      /** What the mods say to T3's extension about a tool call, before it or after it. */
+      const answerForMods = async (question: unknown): Promise<PiRpcRecord> => {
+        const id = recordString(question, "id");
+        if (modToolCalls === undefined) return {};
+        if (id === undefined) throw new Error("The question names no tool call.");
+        const content = recordField(question, "content");
+        if (content === undefined) {
+          const tool = recordString(question, "tool") ?? "";
+          const toolInput = recordField(question, "input");
+          const answer = await modToolCalls.before({
+            id,
+            tool,
+            input: toolInput as Readonly<Record<string, unknown>>,
+          });
+          return { ...answer, held: modToolCalls.holds(id) };
+        }
+        // Text alone is given as text, which is what a mod can most easily change.
+        const blocks = Array.isArray(content) ? content : [];
+        const text = blocks.every((block) => recordString(block, "type") === "text")
+          ? contentText(content)
+          : undefined;
+        const { result, context } = await modToolCalls.after(
+          id,
+          text ?? content,
+          recordField(question, "isError") === true,
+        );
+        if (result === undefined && context === undefined) return {};
+        const textBlock = (value: unknown) => ({
+          type: "text",
+          text: typeof value === "string" ? value : JSON.stringify(value),
+        });
+        const shown =
+          result === undefined ? blocks : Array.isArray(result) ? result : [textBlock(result)];
+        return { content: [...shown, ...(context === undefined ? [] : [textBlock(context)])] };
+      };
+
       const handleExtensionUiRequest = Effect.fnUntraced(function* (event: PiRpcRecord) {
         const method = recordString(event, "method");
         const nativeRequestId = recordString(event, "id");
@@ -2518,6 +2572,41 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           yield* updateExtensionStatus(event);
           return;
         }
+        if (
+          event["type"] === "extension_ui_request" &&
+          event["method"] === "input" &&
+          event["title"] === PI_T3_MOD_TOOL_CALL
+        ) {
+          const question = Option.getOrUndefined(
+            decodePiJson(recordString(event, "placeholder") ?? ""),
+          );
+          // A mod may take its time, or ask the server for something, so events go on meanwhile.
+          yield* Effect.promise(() => answerForMods(question)).pipe(
+            Effect.flatMap((answer) =>
+              connection.send({
+                type: "extension_ui_response",
+                id: event["id"],
+                value: JSON.stringify(answer),
+              }),
+            ),
+            // The extension takes no answer as a refusal.
+            Effect.catchCause((cause) =>
+              Effect.logWarning("pi.mod-tool-call-failed", { cause }).pipe(
+                Effect.andThen(
+                  Effect.ignore(
+                    connection.send({
+                      type: "extension_ui_response",
+                      id: event["id"],
+                      cancelled: true,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+            Effect.forkIn(scope),
+          );
+          return;
+        }
         // Model hooks can show dialogs before turn ownership; keep requests session-scoped and buffer output.
         const interactiveUiRequest =
           event["type"] === "extension_ui_request" &&
@@ -2747,6 +2836,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             return;
           }
           case "tool_execution_end": {
+            // Its result went to the mods before this, unless the tool did not run.
+            if (openToolCallId !== undefined) modToolCalls?.end({ id: openToolCallId });
             const targetTurn = openToolTurn ?? turn;
             if (targetTurn !== null) yield* emitToolItem(targetTurn, event, "end");
             return;

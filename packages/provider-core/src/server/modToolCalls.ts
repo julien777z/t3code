@@ -1,0 +1,45 @@
+type Input = Readonly<Record<string, unknown>>;
+
+export interface ToolCall {
+  readonly id: string;
+  readonly tool: string;
+  readonly input: Input;
+  /** The subagent that asked. Without it, the thread's own agent. */
+  readonly agentId?: string | undefined;
+}
+
+/** What a provider does before the tool: refuse, run it with other input, or nothing. */
+export type BeforeTool = { readonly deny: string } | { readonly input?: Input };
+
+/** What changes after the tool ran. */
+export interface AfterTool {
+  /** What the agent gets for the result. Text when a mod kept the result from it. */
+  readonly result?: unknown;
+  readonly context?: string;
+}
+
+/** Runs one thread's tool calls through the mods that are on. */
+export interface ModToolCalls {
+  readonly before: (call: ToolCall, signal?: AbortSignal) => Promise<BeforeTool>;
+  readonly after: (id: string, result: unknown, isError: boolean) => Promise<AfterTool>;
+  /** Whether a mod waits to hear how this call went. */
+  readonly holds: (id: string) => boolean;
+  /**
+   * Ends what is left of one call, of one agent's calls, or of everyone's when the session is over.
+   * Every call that started must end, by this or by `after`.
+   */
+  readonly end: (
+    whose: { readonly id: string } | { readonly agentId: string | undefined } | "everyone",
+  ) => void;
+}
+
+/** What a mod did to a call, which its row does not show. */
+export interface ModToolNotice {
+  readonly id: string;
+  readonly notice: string;
+}
+
+export type MakeModToolCalls<ThreadId> = (
+  threadId: ThreadId,
+  onChanged: (change: ModToolNotice) => void,
+) => ModToolCalls;
