@@ -131,6 +131,8 @@ export class ModHost extends Context.Service<
     readonly call: (input: UiModCallInput) => Effect.Effect<UiModCallResult, UiModError>;
     /** The places a mod's code draws. */
     readonly draws: (id: UiModId) => ReadonlyArray<UiModPlace>;
+    /** Whether a mod's code hears what the user types. */
+    readonly hearsTyping: (id: UiModId) => boolean;
     /** What mods draw in a place, or null where nothing changes. */
     readonly draw: (e: ModEvent & { readonly place: UiModPlace }) => Promise<UiModDrawing | null>;
     /** What mods do on the user's screens, as it happens. */
@@ -818,6 +820,13 @@ const make = Effect.gen(function* () {
     draws: (id) => {
       const mod = running.get(id);
       return mod?.status.state === "running" ? placesOf(mod) : [];
+    },
+    hearsTyping: (id) => {
+      const mod = running.get(id);
+      return (
+        mod?.status.state === "running" &&
+        mod.hooks.some(({ event }) => event === "prompt.edit" || event === "prompt.autocomplete")
+      );
     },
     draw: async (e) => {
       if (!listens("ui.render", e)) return null;

@@ -24,6 +24,9 @@ import { useAtomCommand } from "../state/use-atom-command";
 // Read once: routing drops the parameter, and the choice holds until the page loads again.
 const override = readUiModOverride(typeof window === "undefined" ? "" : window.location.search);
 
+/** Whether this page load shows the mods as they run. With `?ui-mods=` it shows chosen pages only. */
+export const RUNS_UI_MODS = override === "saved";
+
 const shownUiModsAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) =>
     shownUiMods(get(serverEnvironment.configValueAtom(environmentId))?.uiMods, override),

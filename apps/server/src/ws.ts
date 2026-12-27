@@ -183,6 +183,7 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import { drawModRows } from "./modHost/modRows.ts";
+import { typedForMods } from "./modHost/modTyping.ts";
 import { withModCommands } from "./modHost/modCommands.ts";
 import * as ModHost from "./modHost/ModHost.ts";
 import * as UiMods from "./uiMods.ts";
@@ -2840,6 +2841,7 @@ export const layerServerConfigWsRpc = (options: {
                               input.uiMods === "with-css",
                               modStatuses.problemOf(mod.id)?.summary,
                               modStatuses.draws(mod.id),
+                              modStatuses.hearsTyping(mod.id),
                             ),
                           ),
                         },
@@ -4139,6 +4141,7 @@ const layerWsRpc = (
           [WS_METHODS.uiModsSubscribeSignals]: () => modHost.signals,
           [WS_METHODS.uiModsDraw]: (input) =>
             drawModRows(input).pipe(Effect.provideService(ModHost.ModHost, modHost)),
+          [WS_METHODS.uiModsTyped]: (input) => Effect.promise(() => typedForMods(modHost, input)),
           [WS_METHODS.uiModsReview]: ({ id }) =>
             uiModCommands.list.pipe(
               Effect.flatMap((mods) => {

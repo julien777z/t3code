@@ -143,6 +143,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.uiModsCall]: "uiMods",
   [WS_METHODS.uiModsSubscribeState]: "uiMods",
   [WS_METHODS.uiModsDraw]: "uiMods",
+  [WS_METHODS.uiModsTyped]: "uiMods",
   [WS_METHODS.uiModsSubscribeSignals]: "uiMods",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",

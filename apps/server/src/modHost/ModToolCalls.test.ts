@@ -19,6 +19,7 @@ const callsThrough = (
       tools: () => [],
       commandOwner: () => undefined,
       draws: () => [],
+      hearsTyping: () => false,
       draw: async () => null,
       signals: Stream.empty,
       dispatch: async (input) => ({ answer: await dispatch(input), by: [] }),
@@ -63,6 +64,7 @@ describe("makeModToolCalls", () => {
         tools: () => [],
         commandOwner: () => undefined,
         draws: () => [],
+        hearsTyping: () => false,
         draw: async () => null,
         signals: Stream.empty,
         dispatch: async ({ e, core }) => ({

@@ -91,9 +91,14 @@ const pendingFields = {
 };
 
 export const UI_MOD_PROBLEM_MAX_LENGTH = 300;
+/** Mods are not asked about a longer message. */
+export const UI_MOD_TYPED_MAX_LENGTH = 20_000;
 
-/** Where code can draw: a finished tool call, a finished message, and a thread's header. */
-export const UiModPlace = Schema.Literals(["tool", "message", "header"]);
+/**
+ * Where code can draw: a finished tool call, a finished message, a thread's header, and the menu a
+ * right-click in a thread opens.
+ */
+export const UiModPlace = Schema.Literals(["tool", "message", "header", "menu"]);
 export type UiModPlace = typeof UiModPlace.Type;
 
 const DrawnText = Schema.String.check(Schema.isMaxLength(10_000));
@@ -179,6 +184,8 @@ export const UiMod = Schema.Struct({
   problem: Schema.optional(Schema.String.check(Schema.isMaxLength(UI_MOD_PROBLEM_MAX_LENGTH))),
   /** Where its running code draws. Clients ask only for rows of these places. */
   draws: Schema.optional(Schema.Array(UiModPlace)),
+  /** Whether its running code hears what the user types, before it is sent. */
+  hearsTyping: Schema.optional(Schema.Boolean),
   approved: Schema.NullOr(UiModView),
   pending: Schema.NullOr(Schema.Struct({ ...pendingFields, version: Schema.NullOr(UiModView) })),
 });
@@ -230,6 +237,13 @@ export const UiModDrawInput = Schema.Struct({
       Schema.Struct({ place: Schema.Literal("tool"), itemId: TurnItemId }),
       Schema.Struct({ place: Schema.Literal("message"), messageId: MessageId }),
       Schema.Struct({ place: Schema.Literal("header") }),
+      Schema.Struct({
+        place: Schema.Literal("menu"),
+        /** What was clicked, where a client can name it. */
+        messageId: Schema.optional(MessageId),
+        itemId: Schema.optional(TurnItemId),
+        selection: Schema.optional(DrawnText),
+      }),
     ]),
   ).check(Schema.isMaxLength(50)),
 });
@@ -240,6 +254,29 @@ export const UiModDrawResult = Schema.Struct({
   drawings: Schema.Array(Schema.NullOr(UiModDrawing)),
 });
 export type UiModDrawResult = typeof UiModDrawResult.Type;
+
+/** What the user has typed so far, sent while some mod hears it. */
+export const UiModTypedInput = Schema.Struct({
+  threadId: ThreadId,
+  text: Schema.String.check(Schema.isMaxLength(UI_MOD_TYPED_MAX_LENGTH)),
+  cursor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type UiModTypedInput = typeof UiModTypedInput.Type;
+
+export const UiModSuggestion = Schema.Struct({
+  /** What it writes in place of the word before the cursor. */
+  text: DrawnText.check(Schema.isMinLength(1)),
+  label: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
+  description: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type UiModSuggestion = typeof UiModSuggestion.Type;
+
+export const UiModTypedResult = Schema.Struct({
+  /** What the message becomes, which is what was sent when no mod changes it. */
+  text: Schema.String,
+  suggestions: Schema.Array(UiModSuggestion),
+});
+export type UiModTypedResult = typeof UiModTypedResult.Type;
 
 /** What code does on the user's screens, as it happens. */
 export const UiModSignal = Schema.Union([

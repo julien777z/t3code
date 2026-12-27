@@ -2245,6 +2245,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:ui-mod:draw",
       tag: WS_METHODS.uiModsDraw,
     }),
+    typedForUiMods: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:typed",
+      tag: WS_METHODS.uiModsTyped,
+    }),
     deleteUiMod: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:ui-mod:delete",
       tag: WS_METHODS.uiModsDelete,

@@ -24,6 +24,7 @@ import { appendComposerText } from "./Composer.tsx";
 import { HtmlRenderFrame, PageUnavailable, useHtmlRenderPage } from "./HtmlRender.tsx";
 import { UiModDrawn } from "./UiModDrawn.tsx";
 import { UiModSignals } from "./UiModSignals.tsx";
+import { UiModTyping } from "./UiModTyping.tsx";
 
 const HEADER_ROW = { place: "header" } as const;
 
@@ -161,6 +162,7 @@ export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
           </View>
         ) : null,
       )}
+      <UiModTyping threadRef={props.threadRef} />
     </>
   );
 }

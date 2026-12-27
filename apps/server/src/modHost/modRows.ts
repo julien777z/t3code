@@ -25,6 +25,16 @@ const describeRow = Effect.fnUntraced(function* (
       const shell = yield* threads.getThreadShell(threadId);
       return shell && { title: shell.title, branch: shell.branch };
     }
+    case "menu": {
+      const { messageId, itemId, selection } = row;
+      const clicked: ModHost.ModEvent | null =
+        messageId !== undefined
+          ? yield* describeRow(threadId, { place: "message", messageId })
+          : itemId !== undefined
+            ? yield* describeRow(threadId, { place: "tool", itemId })
+            : null;
+      return { ...clicked, ...(selection === undefined ? {} : { selection }) };
+    }
     case "message": {
       const message = (yield* threads.getMessagesById(threadId, [row.messageId])).get(
         row.messageId,

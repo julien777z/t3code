@@ -32,8 +32,10 @@ A mod can also have **code**, which runs on the machine T3 Code runs on. It is n
 - "Show a running total in the panel that I can add to."
 - "Add a `/standup` command that lists what my threads did today."
 - "Give agents a tool that looks up our ticket numbers."
+- "Show each test run as a pass or fail bar instead of its command."
+- "Suggest our service names when I type a `~`."
 
-Code can change or refuse your messages, and change or refuse the tool calls of Claude, Codex, GitHub Copilot and Pi. Other agents don't let T3 Code check their calls, and neither does Codex before 0.148. T3 Code also can't check subagents that an extension of yours for Pi starts as a program of their own. While a mod wants to check calls, a thread with one of those says so. It can also read the conversations on that machine, send a thread a message, stop a turn, change the theme, ask a model, and run an agent in a thread of its own. Messages, models and agents count toward your usage. When it changes or sends something in a thread, the thread says so, and a changed command still asks for your permission wherever the original would have. It can refuse a command such as `/review`, but not change it.
+Code can change or refuse your messages, and change or refuse the tool calls of Claude, Codex, GitHub Copilot and Pi. Other agents don't let T3 Code check their calls, and neither does Codex before 0.148. T3 Code also can't check subagents that an extension of yours for Pi starts as a program of their own. While a mod wants to check calls, a thread with one of those says so. It can also draw finished tool calls and messages its own way, add to the right-click menu, suggest and change words as you type, show short messages and play sounds. A row it draws in place of T3 Code's has **Show original**. It can read the conversations on that machine, send a thread a message, stop a turn, change the theme, ask a model, and run an agent in a thread of its own. Messages, models and agents count toward your usage. When it changes or sends something in a thread, the thread says so, and a changed command still asks for your permission wherever the original would have. It can refuse a command such as `/review`, but not change it.
 
 If a mod's code stops, T3 Code restarts it a few times, then **Settings → Mods** says why it isn't running. A mod written to guard something keeps refusing while it is down, so messages or commands may be refused until it is fixed. Turn the mod off to clear that. If T3 Code can't read a mod's files, it refuses in the same way, and the refusal says what to do.
 
@@ -41,7 +43,7 @@ If a mod's code stops, T3 Code restarts it a few times, then **Settings → Mods
 
 Mods belong to an environment. Panels and strips show in that environment's threads on every device. Styles, and backgrounds on web and desktop, come from the server that serves the app, as [environment themes](./appearance.md#environment-themes) do.
 
-The phone apps show panels (from the menu in the thread's header), strips, and backgrounds. A background shows behind the thread list when the list covers one environment. The phone apps have no styles.
+The phone apps show panels (from the menu in the thread's header), strips, backgrounds, drawn rows, suggestions and short messages. What a mod adds to a thread's header sits above the message box there, and the right-click menu is on web and desktop only. A background shows behind the thread list when the list covers one environment. The phone apps have no styles.
 
 ## If a mod gets in the way
 

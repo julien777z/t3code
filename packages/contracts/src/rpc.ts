@@ -514,6 +514,8 @@ import {
   UiModDeleteInput,
   UiModDrawInput,
   UiModDrawResult,
+  UiModTypedInput,
+  UiModTypedResult,
   UiModSignal,
   UiModError,
   UiModReview,
@@ -750,6 +752,7 @@ export const WS_METHODS = {
   uiModsCall: "uiMods.call",
   uiModsSubscribeState: "uiMods.subscribeState",
   uiModsDraw: "uiMods.draw",
+  uiModsTyped: "uiMods.typed",
   uiModsSubscribeSignals: "uiMods.subscribeSignals",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2807,6 +2810,12 @@ const WsUiModsDrawRpc = Rpc.make(WS_METHODS.uiModsDraw, {
   error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
 });
 
+const WsUiModsTypedRpc = Rpc.make(WS_METHODS.uiModsTyped, {
+  payload: UiModTypedInput,
+  success: UiModTypedResult,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
 const WsUiModsSubscribeSignalsRpc = Rpc.make(WS_METHODS.uiModsSubscribeSignals, {
   payload: Schema.Struct({}),
   success: UiModSignal,
@@ -2999,6 +3008,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsUiModsCallRpc,
   WsUiModsSubscribeStateRpc,
   WsUiModsDrawRpc,
+  WsUiModsTypedRpc,
   WsUiModsSubscribeSignalsRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

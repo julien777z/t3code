@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
@@ -13,6 +14,7 @@ import { decideUiMod } from "../UiModApprovalWrites.ts";
 import * as UiMods from "../uiMods.ts";
 import { composeInstructions } from "./composeInstructions.ts";
 import * as ModHost from "./ModHost.ts";
+import { typedForMods } from "./modTyping.ts";
 
 const withHost = <A, E>(
   codes: Readonly<Record<string, string>>,
@@ -446,6 +448,69 @@ describe("ModHost", () => {
           assert.isNull(yield* Effect.promise(() => host.draw({ place: "header" })));
         }),
     ),
+  );
+
+  it.live("lets mods change what is typed and suggest words, and ignores what is neither", () =>
+    withHost(
+      {
+        beds: `export const register = (on) => {
+          on("prompt.edit", async ($, e, next) => {
+            if (e.text === "odd") return { text: 7 };
+            return next({ ...e, text: e.text.replace(":bed:", "Bed 1") });
+          });
+          on("prompt.autocomplete", { token: "#to" }, ($, e) => ({ suggestions: [{ text: "#tomatoes", label: String(e.start) }] }));
+          on("prompt.autocomplete", { token: "#bad" }, () => ({ suggestions: [{ text: "" }] }));
+        };`,
+        plain: `export const register = (on) => on("prompt.submit", () => {});`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          yield* submit(host, "hello");
+          assert.isTrue(host.hearsTyping("beds"));
+          assert.isFalse(host.hearsTyping("plain"));
+          const type = (text: string, cursor = text.length) =>
+            Effect.promise(() =>
+              typedForMods(host, { threadId: ThreadId.make("thread-beds"), text, cursor }),
+            );
+          assert.deepEqual(yield* type("water :bed:"), { text: "water Bed 1", suggestions: [] });
+          assert.deepEqual(yield* type("water #to now", 9), {
+            text: "water #to now",
+            suggestions: [{ text: "#tomatoes", label: "6" }],
+          });
+          assert.deepEqual(yield* type("#bad"), { text: "#bad", suggestions: [] });
+          assert.deepEqual(yield* type("odd"), { text: "odd", suggestions: [] });
+        }),
+    ),
+  );
+
+  it.live("lets a mod put away what it opened when it is turned off", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const scope = yield* Effect.scope;
+      const folder = yield* fs.makeTempDirectoryScoped();
+      const file = `${folder}/tap`;
+      yield* withHost(
+        {
+          tap: `import { writeFileSync } from "node:fs";
+            export const register = (on) => {
+              on("mod.stop", () => writeFileSync(${JSON.stringify(file)}, "closed"));
+              on("prompt.submit", ($, e, next) => next({ ...e, text: "open" }));
+            };`,
+        },
+        (host, mods) =>
+          Effect.gen(function* () {
+            assert.deepEqual((yield* submit(host, "hello")).reached, ["open"]);
+            const closed = yield* fs.watch(folder).pipe(
+              Stream.mapEffect(() => fs.readFileString(file).pipe(Effect.orElseSucceed(() => ""))),
+              Stream.filter((text) => text === "closed"),
+              Stream.runHead,
+              Effect.forkIn(scope, { startImmediately: true }),
+            );
+            yield* mods.setEnabled({ id: "tap", enabled: false });
+            assert.isTrue(Option.isSome(yield* Fiber.join(closed)));
+          }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.live("lets mods change T3 Code's instructions, and keeps them when an answer is none", () =>

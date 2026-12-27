@@ -115,12 +115,14 @@ export function clientUiMod(
   withCss: boolean,
   problem?: string,
   draws: UiMod["draws"] = [],
+  hearsTyping = false,
 ): UiMod {
   return {
     id: mod.id,
     enabled: mod.enabled,
     ...(problem === undefined ? {} : { problem }),
     ...(draws.length === 0 ? {} : { draws }),
+    ...(hearsTyping ? { hearsTyping } : {}),
     approved: mod.approved && viewOf(mod.approved, withCss),
     pending: mod.pending && {
       ...mod.pending,

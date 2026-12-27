@@ -11,6 +11,7 @@ import { useShownUiMods, useUiMods } from "../../state/ui-mods";
 import { UiModDrawn } from "./UiModDrawn";
 import { UiModPageView } from "./UiModPageView";
 import { UiModSignals } from "./UiModSignals";
+import { UiModTyping } from "./UiModTyping";
 
 const HEADER_ROW = { place: "header" } as const;
 
@@ -67,6 +68,9 @@ export function UiModStrips(props: {
             />
           </View>
         ) : null,
+      )}
+      {threadRef === null || props.composerDraftKey === null ? null : (
+        <UiModTyping threadRef={threadRef} composerDraftKey={props.composerDraftKey} />
       )}
     </>
   );

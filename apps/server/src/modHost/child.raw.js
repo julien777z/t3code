@@ -167,8 +167,20 @@ async function start({ id, name, code }) {
   }
 }
 
+/** Lets the code put away what it opened. The server is not asked any more, and waits a second. */
+let ending = false;
+async function end() {
+  if (ending) return;
+  ending = true;
+  setTimeout(() => process.exit(0), 1000);
+  const stops = hooks.filter(({ event }) => event === "mod.stop");
+  await Promise.allSettled(stops.map(async ({ run }) => run(makeInterface(), {}, async () => {})));
+  process.exit(0);
+}
+
 process.on("message", (message) => {
   if (message.type === "start") void start(message);
+  else if (message.type === "stop") void end();
   else if (message.type === "call") void runHook(message);
   else if (message.type === "reply") {
     const request = waiting.get(message.id);
@@ -177,5 +189,5 @@ process.on("message", (message) => {
     else request?.reject(new Error(message.error));
   }
 });
-process.on("disconnect", () => process.exit(0));
+process.on("disconnect", () => void end());
 process.on("unhandledRejection", (error) => send({ type: "log", text: problem(error) }));

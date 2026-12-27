@@ -63,6 +63,9 @@ interface Call {
   readonly e: Payload;
 }
 
+/** How long a mod that was turned off may take to put away what it opened. */
+const STOP_LIMIT_MS = 1_500;
+
 export interface ModProcess {
   readonly call: (input: {
     readonly hook: number;
@@ -178,9 +181,11 @@ export function startModProcess(
   return {
     stop: () => {
       if (down) return;
+      send({ type: "stop" });
       down = true;
       starting.stop();
-      child.kill("SIGKILL");
+      const killing = startBudget(STOP_LIMIT_MS, () => child.kill("SIGKILL"));
+      child.once("exit", () => killing.stop());
       for (const call of calls.values()) call.settle({ error: "The mod was turned off." });
       calls.clear();
     },

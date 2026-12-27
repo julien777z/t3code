@@ -188,6 +188,7 @@ import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { UiModDrawn } from "../../uiMods/UiModDrawn";
+import { UiModMenu } from "../../uiMods/UiModMenu";
 import { serverEnvironment } from "../../state/server";
 
 function timelineListStateFor(identity: string): {
@@ -1941,6 +1942,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
           >
+            <UiModMenu threadRef={citationThreadRef} viewport={timelineViewportElement} />
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
               <AssistantSelectionToolbar

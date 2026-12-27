@@ -7,7 +7,7 @@ const decode = Schema.decodeUnknownExit(UiModDrawing);
 const MAX_NODES = 300;
 
 /** Every place, for a hook that names none. */
-export const PLACES: ReadonlyArray<UiModPlace> = ["tool", "message", "header"];
+export const PLACES: ReadonlyArray<UiModPlace> = ["tool", "message", "header", "menu"];
 
 const nodesOf = (drawing: UiModDrawing): ReadonlyArray<UiModDrawing> =>
   drawing.type === "box" ? [drawing, ...drawing.children.flatMap(nodesOf)] : [drawing];

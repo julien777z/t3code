@@ -438,6 +438,7 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { UiModStrips } from "../uiMods/UiModStrips";
+import { UiModTyping } from "../uiMods/UiModTyping";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
@@ -4515,6 +4516,13 @@ export default function ChatView(props: ChatViewProps) {
                         environmentId={environmentId}
                         threadRef={activeThreadRef}
                         onInsertText={insertUiModTextStable}
+                      />
+                    )}
+                    {embedded ? null : (
+                      <UiModTyping
+                        threadRef={activeThreadRef}
+                        draftTarget={composerDraftTarget}
+                        composerRef={composerRef}
                       />
                     )}
                     <ChildThreadApprovals

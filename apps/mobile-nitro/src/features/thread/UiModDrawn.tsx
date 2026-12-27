@@ -177,7 +177,7 @@ export function UiModDrawn(props: {
     props.children
   );
   return (
-    <View layout={{ paddingLeft: inset, paddingRight: inset }}>
+    <View layout={{ paddingLeft: inset, paddingRight: inset, paddingBottom: inset }}>
       {isReplaced && showsOriginal ? (
         original
       ) : (

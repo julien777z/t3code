@@ -15,6 +15,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
+import { RUNS_UI_MODS } from "./uiModState";
 
 const drawings = makeUiModDrawingAtoms(async (environmentId, input) => {
   const result = await runAtomCommand(appAtomRegistry, serverEnvironment.drawUiMods, {
@@ -35,7 +36,8 @@ export function useUiModDrawing(
   const redraws = useAtomValue(drawings.redrawsOf(threadRef));
   const version = useAtomValue(
     serverEnvironment.configValueAtom(threadRef?.environmentId ?? null),
-    (config) => (row === null ? null : uiModDrawVersion(config?.uiMods, row.place, redraws)),
+    (config) =>
+      row === null || !RUNS_UI_MODS ? null : uiModDrawVersion(config?.uiMods, row.place, redraws),
   );
   const drawing = useAtomValue(drawings.drawingOf(threadRef, row, version));
   // The old drawing stays until the new one is here, so a row does not flicker.
@@ -49,8 +51,9 @@ export function useUiModSignals(
   environmentId: EnvironmentId,
   handle: (signal: Exclude<UiModSignal, { type: "redraw" }>) => void,
 ) {
-  const hasCode = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
-    runsUiModCode(config?.uiMods),
+  const hasCode = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => RUNS_UI_MODS && runsUiModCode(config?.uiMods),
   );
   const onSignal = useEffectEvent((signal: UiModSignal) => {
     if (signal.type === "redraw") redrawUiMods(environmentId);

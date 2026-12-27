@@ -42,6 +42,7 @@ import type {
   ComposerContextRecord,
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
+import type { TypedText } from "@t3tools/client-runtime/ui-mod-typing";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -583,6 +584,20 @@ export function queueComposerDraft(
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
   writeDraft(key, key, text);
+}
+
+/** The text and cursor of the thread's composer, or null while none is on screen. */
+export function readComposerText(ref: ScopedThreadRef): TypedText | null {
+  const loader = draftLoaders.get(draftKeyOf(ref));
+  if (loader === undefined) return null;
+  const { text } = readComposerDraft(loader.draftKey);
+  return { text, cursor: loader.selection.current?.end ?? text.length };
+}
+
+/** Changes what the thread's composer shows, if its text is still `before`. */
+export function replaceComposerText(ref: ScopedThreadRef, before: string, next: TypedText): void {
+  if (readComposerText(ref)?.text !== before) return;
+  draftLoaders.get(draftKeyOf(ref))?.replace(next.text, next.cursor);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */

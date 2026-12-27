@@ -188,48 +188,48 @@ const make = Effect.gen(function* () {
     return shell ?? (yield* uiModFailure(mod, "Name a thread: { thread: id }."));
   });
 
-  /** Adds a line of T3 Code's own to a thread. A failure is logged: nobody can act on it. */
-  const addNotice = Effect.fnUntraced(
-    function* (
-      run: Pick<OrchestrationV2Run, "id" | "threadId" | "rootNodeId">,
-      signal: string,
-      message: string,
-    ) {
-      const now = yield* DateTime.now;
-      yield* eventSink.write({
-        events: [
-          {
-            type: "turn-item.updated",
-            id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
+  /** Adds a line of T3 Code's own to a thread. */
+  const writeNotice = Effect.fnUntraced(function* (
+    run: Pick<OrchestrationV2Run, "id" | "threadId" | "rootNodeId">,
+    signal: string,
+    message: string,
+  ) {
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        {
+          type: "turn-item.updated",
+          id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
+          threadId: run.threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal }),
+            type: "system_notice",
+            message,
+            level: "info",
             threadId: run.threadId,
             runId: run.id,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal }),
-              type: "system_notice",
-              message,
-              level: "info",
-              threadId: run.threadId,
-              runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              // The write places it after the run's other items.
-              ordinal: 0,
-              status: "completed",
-              title: null,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
+            nodeId: run.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            // The write places it after the run's other items.
+            ordinal: 0,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
           },
-        ],
-      });
-    },
-    Effect.ignoreCause({ log: true }),
-  );
+        },
+      ],
+    });
+  });
+  /** For a line nobody waits for: a failure is logged, as nobody can act on it. */
+  const addNotice = (...line: Parameters<typeof writeNotice>) =>
+    writeNotice(...line).pipe(Effect.ignoreCause({ log: true }));
 
   const saidUnchecked = makeOnce();
   /** A mod that checks tool calls must not seem to work where the provider lets nobody check. */
@@ -341,11 +341,14 @@ const make = Effect.gen(function* () {
         return yield* uiModFailure(mod, `A mod may add ${MAX_SENDS} lines in ten minutes.`);
       }
       const { runs } = yield* threads.getThreadRecords(thread.id, ["runs"]);
-      const latest = runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
+      // A queued message has no place in the thread yet.
+      const latest = runs
+        .filter(({ startedAt }) => startedAt !== null)
+        .toSorted((left, right) => right.ordinal - left.ordinal)[0];
       if (latest === undefined) {
         return yield* uiModFailure(mod, "The thread has no messages yet.");
       }
-      yield* addNotice(latest, `mod-line:${yield* random.uuidV4()}`, `${name}: ${text}`);
+      yield* writeNotice(latest, `mod-line:${yield* random.uuidV4()}`, `${name}: ${text}`);
     }),
     "turn.abort": Effect.fn("ModThreads.turn_abort")(function* (
       { id: mod }: ModHost.ModCaller,

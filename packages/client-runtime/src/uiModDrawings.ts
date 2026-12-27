@@ -20,6 +20,16 @@ export type UiModRow =
   | { readonly place: "message"; readonly messageId: MessageId }
   | { readonly place: "header" };
 
+/** What a right-click menu shows of a drawing: its buttons and links, in order. */
+export const uiModMenuItems = (
+  drawing: UiModDrawing,
+): ReadonlyArray<Extract<UiModDrawing, { type: "button" | "link" }>> =>
+  drawing.type === "box"
+    ? drawing.children.flatMap(uiModMenuItems)
+    : drawing.type === "button" || drawing.type === "link"
+      ? [drawing]
+      : [];
+
 /** Rows that come on the screen together are asked for together. */
 const BATCH_MS = 20;
 const MAX_ROWS = 50;
