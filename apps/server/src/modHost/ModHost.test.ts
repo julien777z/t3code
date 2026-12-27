@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import { decideUiMod } from "../UiModApprovalWrites.ts";
 import * as UiMods from "../uiMods.ts";
+import { composeInstructions } from "./composeInstructions.ts";
 import * as ModHost from "./ModHost.ts";
 
 const withHost = <A, E>(
@@ -363,6 +365,109 @@ describe("ModHost", () => {
           yield* mods.setEnabled({ id: "beds", enabled: false });
           yield* Effect.promise(() => expect.poll(() => host.commands()[0]?.mod).toBe("other"));
           assert.deepEqual(host.tools(), []);
+        }),
+    ),
+  );
+
+  it.live("tells what a mod asked alone did, also when it says nothing or fails", () =>
+    withHost(
+      {
+        beds: `export const register = async (on, $) => {
+          for (const name of ["quiet", "broken", "slow"]) await $.command.register({ name });
+          on("command.run", { command: "quiet" }, () => {});
+          on("command.run", { command: "broken" }, () => { throw new Error("No water."); });
+        }`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          const ask = (command: string) =>
+            Effect.promise(() =>
+              host.dispatch({
+                event: "command.run",
+                e: { command },
+                core: async () => ({ deny: "nobody" }),
+                only: "beds",
+              }),
+            );
+          assert.deepEqual((yield* ask("quiet")).answer, { value: null });
+          assert.deepEqual((yield* ask("broken")).answer, { deny: "It failed: No water." });
+          assert.deepEqual((yield* ask("slow")).answer, { deny: "nobody" });
+          assert.deepEqual(host.commandOwner("quiet"), { id: "beds", name: "beds" });
+        }),
+    ),
+  );
+
+  it.live("refuses a tool whose name for agents is taken", () => {
+    const tool = (name: string) =>
+      `export const register = (on, $) => $.tool.register({ name: "${name}", description: "Counts" });`;
+    return withHost({ a: tool("b_c"), "a-b": tool("c") }, (host) =>
+      Effect.gen(function* () {
+        yield* submit(host, "hello");
+        assert.lengthOf(host.tools(), 1);
+        const [first, second] = [host.problemOf("a")?.summary, host.problemOf("a-b")?.summary];
+        assert.include(first ?? second, "already called mod_a_b_c");
+      }),
+    );
+  });
+
+  it.live("draws through each mod in turn, and keeps what T3 Code draws when one cannot", () =>
+    withHost(
+      {
+        "a-frame": `export const register = (on) => on("ui.render", { place: "tool" }, async ($, e, next) => ({
+          type: "box", border: true, children: [await next(e), { type: "text", text: "Seen" }],
+        }));`,
+        "b-button": `export const register = (on) => on("ui.render", { place: ["tool", "message"] }, ($, e) =>
+          e.place === "message"
+            ? { type: "link", text: "Elsewhere", url: "http://example.com" }
+            : { type: "box", children: [{ type: "original" }, { type: "button", label: "Water", action: "water", mod: "a-frame" }] });`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          yield* submit(host, "hello");
+          assert.deepEqual(host.draws("a-frame"), ["tool"]);
+          assert.deepEqual(host.draws("b-button"), ["tool", "message"]);
+          assert.deepEqual(yield* Effect.promise(() => host.draw({ place: "tool" })), {
+            type: "box",
+            border: true,
+            children: [
+              {
+                type: "box",
+                children: [
+                  { type: "original" },
+                  // Its own, whatever it says.
+                  { type: "button", label: "Water", action: "water", mod: "b-button" },
+                ],
+              },
+              { type: "text", text: "Seen" },
+            ],
+          });
+          // Not a drawing: a link must be https.
+          assert.isNull(yield* Effect.promise(() => host.draw({ place: "message" })));
+          assert.isNull(yield* Effect.promise(() => host.draw({ place: "header" })));
+        }),
+    ),
+  );
+
+  it.live("lets mods change T3 Code's instructions, and keeps them when an answer is none", () =>
+    withHost(
+      {
+        beds: `export const register = (on) => on("prompt.compose", { provider: "pi" }, ($, e, next) =>
+          e.thread === "odd"
+            ? { sections: "nonsense" }
+            : next({ ...e, sections: [...e.sections, { name: "beds", text: "Water at dawn." }] }));`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          yield* submit(host, "hello");
+          const own = [{ name: "t3-code", text: "Use T3 tools." }];
+          const compose = (thread: string, provider: string) =>
+            Effect.promise(() => composeInstructions(host, ThreadId.make(thread), provider, own));
+          assert.deepEqual(yield* compose("thread-beds", "pi"), [
+            ...own,
+            { name: "beds", text: "Water at dawn." },
+          ]);
+          assert.deepEqual(yield* compose("odd", "pi"), own);
+          assert.deepEqual(yield* compose("thread-beds", "codex"), own);
         }),
     ),
   );

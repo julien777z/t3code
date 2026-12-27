@@ -57,8 +57,9 @@ const TOOL_ITEMS: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "web_search",
   "dynamic_tool",
 ]);
+export const isToolItem = (item: OrchestrationV2TurnItem) => TOOL_ITEMS.has(item.type);
 /** What a finished tool did, as far as every provider tells it. */
-const detailOf = (item: OrchestrationV2TurnItem) => {
+export const toolDetailOf = (item: OrchestrationV2TurnItem) => {
   switch (item.type) {
     case "command_execution":
       return { command: item.input, exitCode: item.exitCode };
@@ -122,13 +123,13 @@ export function makeModEvents(since: DateTime.Utc) {
     }
     if (event.type !== "turn-item.updated") return undefined;
     const item = event.payload;
-    if (TOOL_ITEMS.has(item.type)) {
+    if (isToolItem(item)) {
       const { id, threadId, runId, title, status, completedAt } = item;
       if (status !== "completed" && status !== "failed") return undefined;
       if (!isNews(completedAt) || !once(`tool:${id}`)) return undefined;
       return {
         event: "tool.done",
-        e: { thread: threadId, turn: runId, kind: item.type, title, status, ...detailOf(item) },
+        e: { thread: threadId, turn: runId, kind: item.type, title, status, ...toolDetailOf(item) },
       };
     }
     if (item.status !== "completed") return undefined;

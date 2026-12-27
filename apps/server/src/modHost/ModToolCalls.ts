@@ -48,6 +48,28 @@ export function makeModToolCalls(
     }
   >();
 
+  /** `tool.check`: whether the call, as it will run, needs the user or may not run at all. */
+  const check = async (
+    call: ToolCall,
+    input: Input,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly deny: string } | { readonly ask?: string }> => {
+    const e = eventOf(threadId, { ...call, input });
+    if (!host.listens("tool.check", e)) return {};
+    const { answer, by } = await host.dispatch({
+      event: "tool.check",
+      e,
+      core: async () => ({}),
+      signal,
+    });
+    if (answer.deny !== undefined) return { deny: answer.deny };
+    const { ask } = answer;
+    if (ask === undefined || ask === false) return {};
+    return {
+      ask: `${by.join(", ")}: ${typeof ask === "string" ? ask : "Asks you to check this."}`,
+    };
+  };
+
   return {
     holds: (id) => parked.has(id),
     before: async (call, signal) => {
@@ -55,7 +77,7 @@ export function makeModToolCalls(
       // Some models count their calls from zero again, so an older one may still have this id.
       parked.get(call.id)?.ran.resolve({ deny: "The tool did not run." });
       parked.delete(call.id);
-      if (!host.listens("tool.call", e)) return {};
+      if (!host.listens("tool.call", e)) return check(call, call.input, signal);
       const ran = Promise.withResolvers<ModAnswer>();
       const reached = Promise.withResolvers<{
         readonly passed: ModEvent;
@@ -78,12 +100,18 @@ export function makeModToolCalls(
         return { deny: first.refused.deny ?? "A mod answered this call without running it." };
       }
       const input = inputOf(first.passed, call.input);
-      if (same(input, call.input)) return {};
+      const checked = await check(call, input, signal);
+      if ("deny" in checked) {
+        parked.delete(call.id);
+        ran.resolve({ deny: "The tool did not run." });
+        return checked;
+      }
+      if (same(input, call.input)) return checked;
       onChanged({
         id: call.id,
         notice: `${first.by.join(", ")} changed this ${call.tool} call to: ${JSON.stringify(input).slice(0, NOTICE_CHARS)}`,
       });
-      return { input };
+      return { ...checked, input };
     },
     after: async (id, result, isError, isFixed = false) => {
       const call = parked.get(id);

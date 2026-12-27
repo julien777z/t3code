@@ -2020,6 +2020,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
 
       /** What the mods say to T3's extension about a tool call, before it or after it. */
       const answerForMods = async (question: unknown): Promise<PiRpcRecord> => {
+        const own = recordString(question, "compose");
+        if (own !== undefined) {
+          const sections = await host.composeInstructions?.(input.threadId, PI_PROVIDER, [
+            { name: "t3-code", text: own },
+          ]);
+          return sections ? { text: sections.map(({ text }) => text).join("\n\n") } : {};
+        }
         const id = recordString(question, "id");
         if (modToolCalls === undefined) return {};
         if (id === undefined) throw new Error("The question names no tool call.");

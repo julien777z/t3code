@@ -10,7 +10,7 @@ import type * as Stream from "effect/Stream";
 
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
 import type { ProviderCredentialError } from "./errors.ts";
-import type { MakeModToolCalls } from "./modToolCalls.ts";
+import type { ComposeInstructions, MakeModToolCalls } from "./modToolCalls.ts";
 
 export interface ProviderHostPaths {
   readonly cwd: string;
@@ -63,6 +63,7 @@ export class ProviderHost extends Context.Service<
     readonly trackAgent?: () => () => void;
     /** Runs a thread's tool calls through the user's mods. Without it, there are none. */
     readonly modToolCalls?: MakeModToolCalls<ThreadId>;
+    readonly composeInstructions?: ComposeInstructions<ThreadId>;
     readonly credentials: (
       namespace: string,
       bindingId: string,

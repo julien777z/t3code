@@ -1806,6 +1806,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:ui-mod:state",
       tag: WS_METHODS.uiModsSubscribeState,
     }),
+    uiModSignalsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:ui-mod:signals",
+      tag: WS_METHODS.uiModsSubscribeSignals,
+    }),
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
@@ -2236,6 +2240,10 @@ export function createServerEnvironmentAtoms<R, E>(
     callUiMod: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:ui-mod:call",
       tag: WS_METHODS.uiModsCall,
+    }),
+    drawUiMods: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:draw",
+      tag: WS_METHODS.uiModsDraw,
     }),
     deleteUiMod: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:ui-mod:delete",

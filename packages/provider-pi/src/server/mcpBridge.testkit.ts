@@ -48,7 +48,10 @@ type AgentStartHook = (
   },
   ctx: {
     model?: { api: string };
-    ui: { notify: (message: string, severity: string) => void };
+    ui: {
+      input: (title: string, question: string) => Promise<string | undefined>;
+      notify: (message: string, severity: string) => void;
+    };
   },
 ) => Promise<{ systemPrompt: string } | undefined>;
 

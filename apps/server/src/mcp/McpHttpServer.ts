@@ -2078,7 +2078,7 @@ const layerModTools = Layer.effectDiscard(
             new McpSchema.Tool({ name, description, inputSchema }),
         ),
       ),
-      owns: (name) => name.startsWith(ModTools.MOD_TOOL_PREFIX),
+      owns: (name) => name.startsWith(ModHost.MOD_TOOL_PREFIX),
       call: (name, input) => ModTools.callModTool(host, name, input),
     });
     yield* host.statusChanges.pipe(

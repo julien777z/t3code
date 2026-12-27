@@ -2,10 +2,14 @@ import {
   UI_MOD_PROBLEM_MAX_LENGTH,
   type UiModCallInput,
   type UiModCallResult,
+  type UiModDrawing,
   type UiModError,
   type UiModId,
+  type UiModPlace,
+  type UiModSignal,
   type UiModState,
 } from "@t3tools/contracts/uiMod";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -23,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import { type StoredUiMod, uiModFailure, UiModService, UNREADABLE } from "../uiMods.ts";
 import { forkParked } from "../serverActivation.ts";
 import { startBudget } from "./budget.ts";
+import { ownDrawing, PLACES } from "./modDrawing.ts";
 import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
 
 /** What a hook is given, and may pass on changed. */
@@ -93,6 +98,11 @@ export interface ModTool {
   readonly inputSchema: Readonly<Record<string, unknown>>;
 }
 
+/** What agents call a mod's tool. */
+export const MOD_TOOL_PREFIX = "mod_";
+export const modToolName = ({ mod, name }: Pick<ModTool, "mod" | "name">) =>
+  `${MOD_TOOL_PREFIX}${mod.replaceAll("-", "_")}_${name}`.slice(0, 64);
+
 export class ModHost extends Context.Service<
   ModHost,
   {
@@ -106,6 +116,8 @@ export class ModHost extends Context.Service<
     ) => Promise<{ readonly answer: ModAnswer; readonly by: ReadonlyArray<string> }>;
     /** The commands mods added, one per name. */
     readonly commands: () => ReadonlyArray<ModCommand>;
+    /** The mod a command belongs to, also while its code starts again. */
+    readonly commandOwner: (name: string) => ModCaller | undefined;
     /** The tools mods added for agents. */
     readonly tools: () => ReadonlyArray<ModTool>;
     readonly statuses: () => ReadonlyMap<UiModId, ModStatus>;
@@ -117,6 +129,12 @@ export class ModHost extends Context.Service<
     readonly statusChanges: Stream.Stream<void>;
     /** Runs a mod's `ui.call` hook for one of its pages and returns what the hook does. */
     readonly call: (input: UiModCallInput) => Effect.Effect<UiModCallResult, UiModError>;
+    /** The places a mod's code draws. */
+    readonly draws: (id: UiModId) => ReadonlyArray<UiModPlace>;
+    /** What mods draw in a place, or null where nothing changes. */
+    readonly draw: (e: ModEvent & { readonly place: UiModPlace }) => Promise<UiModDrawing | null>;
+    /** What mods do on the user's screens, as it happens. */
+    readonly signals: Stream.Stream<UiModSignal>;
     /** What a mod's code shares with its pages: now, then after each change. */
     readonly streamState: (id: UiModId) => Stream.Stream<UiModState>;
   }
@@ -174,9 +192,10 @@ interface Running {
   settled: ReturnType<typeof Promise.withResolvers<void>>;
   readonly kept: Kept;
   state: UiModState;
-  /** What this run of its code added, by name. */
-  readonly commands: Map<string, ModCommand>;
-  readonly tools: Map<string, ModTool>;
+  /** What its code added, by name. A run that starts adds to a new list, which counts once it runs. */
+  commands: Map<string, ModCommand>;
+  tools: Map<string, ModTool>;
+  adding: Pick<Running, "commands" | "tools">;
 }
 
 const COMMAND_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -195,6 +214,15 @@ const RESERVED_COMMANDS: ReadonlySet<string> = new Set([
   "clear",
   "usage-limits",
 ]);
+const MAX_SOUND_BYTES = 1024 * 1024;
+const SOUND_TYPES: Readonly<Record<string, string>> = {
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+};
+/** A row waits on the screen for it. */
+const DRAW_LIMIT_MS = 2_000;
 const MAX_ADDED = 32;
 const TOO_MANY = `A mod may add at most ${MAX_ADDED} of these.`;
 const MAX_SCHEMA_CHARS = 20_000;
@@ -221,7 +249,22 @@ const make = Effect.gen(function* () {
   const setState = (mod: Running, state: UiModState) => {
     mod.state = state;
     void run(PubSub.publish(stateChanges, mod.id));
+    // What it draws may use what it shares.
+    if (placesOf(mod).length > 0) signal({ type: "redraw", mod: mod.id });
   };
+  const signals = yield* PubSub.sliding<UiModSignal>(256);
+  const signal = (value: UiModSignal) => void run(PubSub.publish(signals, value));
+  const placesOf = (mod: Running) =>
+    PLACES.filter((place) =>
+      mod.hooks.some((hook) => {
+        const wanted = hook.matcher?.["place"];
+        return (
+          hook.event === "ui.render" &&
+          (wanted === undefined ||
+            (Array.isArray(wanted) ? wanted.includes(place) : wanted === place))
+        );
+      }),
+    );
   const statusChanges = yield* PubSub.sliding<void>(1);
   const setStatus = (mod: Running, status: ModStatus) => {
     mod.status = status;
@@ -266,7 +309,10 @@ const make = Effect.gen(function* () {
     );
 
   const requests: Readonly<
-    Record<string, (mod: Running, args: ReadonlyArray<unknown>) => Promise<unknown>>
+    Record<
+      string,
+      (mod: Running, args: ReadonlyArray<unknown>, event: ModEvent | undefined) => Promise<unknown>
+    >
   > = {
     "store.get": async (mod, [key]) => mod.kept.data.store[String(key)],
     "store.set": async (mod, [key, value]) => {
@@ -282,6 +328,35 @@ const make = Effect.gen(function* () {
       mod.kept.data = { ...mod.kept.data, store };
       await saveData(mod.kept);
     },
+    "ui.toast": async (mod, [text, options]) => {
+      const { tone } = asAnswer(options) ?? {};
+      if (typeof text !== "string" || text.trim() === "") throw new Error("Pass the text.");
+      signal({
+        type: "toast",
+        mod: mod.id,
+        name: mod.name,
+        text: text.trim().slice(0, 500),
+        tone: tone === "success" || tone === "warning" || tone === "error" ? tone : "info",
+      });
+    },
+    "ui.open": async (mod, [options], event) => {
+      const thread = asAnswer(options)?.["thread"] ?? event?.["thread"];
+      if (typeof thread !== "string") throw new Error("Name a thread: { thread: id }.");
+      signal({ type: "open", mod: mod.id, threadId: ThreadId.make(thread) });
+    },
+    "ui.redraw": async (mod) => signal({ type: "redraw", mod: mod.id }),
+    "audio.play": async (mod, [options]) => {
+      const { file } = asAnswer(options) ?? {};
+      if (typeof file !== "string" || !path.isAbsolute(file)) {
+        throw new Error("Pass { file }, the absolute path of an MP3, WAV, OGG or M4A file.");
+      }
+      const type = SOUND_TYPES[path.extname(file).toLowerCase()];
+      if (type === undefined) throw new Error("The sound must be an MP3, WAV, OGG or M4A file.");
+      const bytes = await run(fs.readFile(file));
+      if (bytes.length > MAX_SOUND_BYTES) throw new Error("The sound may be at most 1 MB.");
+      const data = Buffer.from(bytes).toString("base64");
+      signal({ type: "sound", mod: mod.id, src: `data:${type};base64,${data}` });
+    },
     "command.register": async (mod, [options]) => {
       const { name, description, hint } = asAnswer(options) ?? {};
       if (typeof name !== "string" || !COMMAND_NAME.test(name) || RESERVED_COMMANDS.has(name)) {
@@ -289,8 +364,9 @@ const make = Effect.gen(function* () {
           "Name a command in up to 32 lowercase letters, digits and hyphens. T3 Code's own cannot be replaced.",
         );
       }
-      if (mod.commands.size >= MAX_ADDED && !mod.commands.has(name)) throw new Error(TOO_MANY);
-      mod.commands.set(name, {
+      const { commands } = mod.adding;
+      if (commands.size >= MAX_ADDED && !commands.has(name)) throw new Error(TOO_MANY);
+      commands.set(name, {
         mod: mod.id,
         name,
         ...shortText("description", description),
@@ -310,8 +386,17 @@ const make = Effect.gen(function* () {
       if (schema.type !== "object" || JSON.stringify(schema).length > MAX_SCHEMA_CHARS) {
         throw new Error('A tool\'s inputSchema is a JSON Schema of type "object", up to 20 KB.');
       }
-      if (mod.tools.size >= MAX_ADDED && !mod.tools.has(name)) throw new Error(TOO_MANY);
-      mod.tools.set(name, {
+      const { tools } = mod.adding;
+      if (tools.size >= MAX_ADDED && !tools.has(name)) throw new Error(TOO_MANY);
+      const shown = modToolName({ mod: mod.id, name });
+      const others = [...running.values()].flatMap((other) => [...other.adding.tools.values()]);
+      if (
+        others.some((tool) => tool.name !== name && modToolName(tool) === shown) ||
+        others.some((tool) => tool.mod !== mod.id && modToolName(tool) === shown)
+      ) {
+        throw new Error(`Another tool is already called ${shown}. Use a different name.`);
+      }
+      tools.set(name, {
         mod: mod.id,
         name,
         description: description.slice(0, 2_000),
@@ -327,14 +412,15 @@ const make = Effect.gen(function* () {
       ...("reason" in mod.status ? { reason: mod.status.reason } : {}),
     });
     setState(mod, {});
-    mod.commands.clear();
-    mod.tools.clear();
+    mod.adding = { commands: new Map(), tools: new Map() };
     const { id, name, code } = mod;
     const started = startModProcess(
       { id, name, code },
       {
         onReady: (hooks) => {
           mod.hooks = hooks;
+          mod.commands = mod.adding.commands;
+          mod.tools = mod.adding.tools;
           setStatus(mod, { state: "running" });
           const guards = hooks
             .filter(({ guard }) => guard)
@@ -378,7 +464,7 @@ const make = Effect.gen(function* () {
           if (provided !== undefined) return run(provided(mod, args, event));
           return answer === undefined
             ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
-            : answer(mod, args);
+            : answer(mod, args, event);
         },
       },
     );
@@ -474,6 +560,7 @@ const make = Effect.gen(function* () {
         state: {},
         commands: new Map(),
         tools: new Map(),
+        adding: { commands: new Map(), tools: new Map() },
       };
       running.set(id, mod);
       launch(mod);
@@ -586,9 +673,22 @@ const make = Effect.gen(function* () {
       };
       try {
         if (mod.process === null) throw new Error("The mod is not running.");
-        const value = await mod.process.call({ hook: index, e: input, next, signal: abort });
+        const returned = await mod.process.call({ hook: index, e: input, next, signal: abort });
+        // A mod asked alone that says nothing has done what was asked.
+        const value = only !== undefined && returned === undefined && !below ? null : returned;
         // A page gets whatever its mod returns. Other events have answers of a known shape.
-        const answer = only !== undefined && value !== undefined ? { value } : asAnswer(value);
+        const answer =
+          event === "ui.render"
+            ? asAnswer(
+                ownDrawing(
+                  value,
+                  mod.id,
+                  below === undefined ? null : ((await below) as unknown as UiModDrawing),
+                ),
+              )
+            : only !== undefined && value !== undefined
+              ? { value }
+              : asAnswer(value);
         if (answer === null) return below === undefined ? next(input) : await below;
         if (below === undefined || JSON.stringify(answer) !== JSON.stringify(await below)) {
           by.add(mod.name);
@@ -599,6 +699,8 @@ const make = Effect.gen(function* () {
         log(mod.id, `${event}: ${reason}`);
         // What already ran is not undone, so its answer stands.
         if (below !== undefined) return below;
+        // Nobody else can answer for a mod asked alone, so its own error is the answer.
+        if (only !== undefined) return { deny: `It failed: ${summaryOf(reason)}` };
         if (hook.guard) by.add(mod.name);
         return hook.guard
           ? { deny: `The mod "${mod.name}" guards this and failed: ${reason}` }
@@ -693,6 +795,12 @@ const make = Effect.gen(function* () {
           .map((command) => [command.name, command]),
       ).values(),
     ],
+    commandOwner: (name) => {
+      const mod = [...running.values()]
+        .toSorted((left, right) => (left.id < right.id ? -1 : 1))
+        .find(({ commands }) => commands.has(name));
+      return mod && { id: mod.id, name: mod.name };
+    },
     tools: () => added((mod) => mod.tools),
     provide: (requests) => {
       for (const [name, answer] of Object.entries(requests)) more.set(name, answer);
@@ -706,6 +814,24 @@ const make = Effect.gen(function* () {
         : undefined;
     },
     statusChanges: Stream.fromPubSub(statusChanges),
+    signals: Stream.fromPubSub(signals),
+    draws: (id) => {
+      const mod = running.get(id);
+      return mod?.status.state === "running" ? placesOf(mod) : [];
+    },
+    draw: async (e) => {
+      if (!listens("ui.render", e)) return null;
+      const original = { type: "original" } as const;
+      const { answer } = await dispatch({
+        event: "ui.render",
+        e,
+        core: async () => original,
+        limitMs: DRAW_LIMIT_MS,
+      });
+      // A refusal is not a drawing: the user keeps what T3 Code shows.
+      const { type } = answer as unknown as UiModDrawing;
+      return type === undefined || type === "original" ? null : (answer as unknown as UiModDrawing);
+    },
     call,
     streamState,
     listens,

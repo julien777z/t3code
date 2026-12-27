@@ -72,11 +72,11 @@ export const makeModPrompts = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-  /** The mod whose command this message runs. */
+  /** The mod whose command this message runs, also while that mod cannot answer. */
   const commandOf = (message: Message) => {
     const command = readCommand(message.text);
-    const added = host?.commands().find(({ name }) => name === command?.name);
-    return command && added ? { ...command, mod: added.mod } : undefined;
+    const mod = command && host?.commandOwner(command.name);
+    return command && mod ? { ...command, mod } : undefined;
   };
 
   /** Whether a mod may still change, answer or refuse this message. */
@@ -92,25 +92,25 @@ export const makeModPrompts = Effect.gen(function* () {
     message: Message,
     { mod, name, args }: NonNullable<ReturnType<typeof commandOf>>,
     signal: AbortSignal,
-  ): Promise<ModHost.ModAnswer> => {
-    const { answer, by } = await modHost.dispatch({
+  ): Promise<Outcome> => {
+    const { answer } = await modHost.dispatch({
       event: "command.run",
       e: { command: name, args, thread: message.threadId, from: message.createdBy },
-      core: async () => ({ deny: `The mod does not answer /${name}.` }),
+      core: async () => ({ deny: `It has no "command.run" hook for /${name}.` }),
       signal,
-      only: mod,
+      only: mod.id,
       limitMs: COMMAND_LIMIT_MS,
     });
     const value =
       typeof answer.value === "object" && answer.value !== null
         ? (answer.value as ModHost.ModAnswer)
         : { text: answer.value };
-    const names = { by };
+    const by = [mod.name];
     const refused = answer.deny ?? value.deny;
-    if (refused !== undefined) return { ...names, deny: refused };
-    if (typeof value["prompt"] === "string") return { ...names, prompt: value["prompt"] };
+    if (refused !== undefined) return { by, refused };
+    if (typeof value["prompt"] === "string") return { by, text: value["prompt"] };
     const text = typeof value["text"] === "string" ? value["text"] : "Done.";
-    return { ...names, answered: `${by.join(", ")}: ${text}`.slice(0, MAX_ANSWER_CHARS) };
+    return { by, answered: `${mod.name}: ${text}`.slice(0, MAX_ANSWER_CHARS) };
   };
 
   const decide = Effect.fn("ModPrompts.decide")(function* (
@@ -118,34 +118,31 @@ export const makeModPrompts = Effect.gen(function* () {
     { runId, nodeId, saysRefusal }: Delivery,
   ) {
     if (host === undefined || !isWaiting(message)) return message.modOutcome;
-    const command = commandOf(message);
-    const { answer, by: changedBy } = yield* Effect.promise((signal) =>
+    // Mods that guard messages come first. They see a command as it was typed.
+    const { answer, by } = yield* Effect.promise((signal) =>
       host.dispatch({
         event: "prompt.submit",
         e: eventOf(message),
-        core: async ({ text, context }) =>
-          command === undefined ? { text, context } : runCommand(host, message, command, signal),
+        core: async ({ text, context }) => ({ text, context }),
         signal,
       }),
     );
-    const { deny, text, context, answered, prompt } = answer;
-    const by = command !== undefined && Array.isArray(answer.by) ? answer.by : changedBy;
-    const modOutcome: Outcome = {
-      by,
-      ...(deny !== undefined
-        ? { refused: deny }
+    const { deny, text, context } = answer;
+    // Looked up now: the mods have started by the time they answered.
+    const command = commandOf(message);
+    const modOutcome: Outcome =
+      deny !== undefined
+        ? { by, refused: deny }
         : command !== undefined
-          ? typeof prompt === "string"
-            ? { text: prompt }
-            : { answered: String(answered) }
+          ? yield* Effect.promise((signal) => runCommand(host, message, command, signal))
           : // Providers run a command only as it was typed, so a mod may refuse one but not change it.
             isSlashCommandMessage(message)
-            ? {}
+            ? { by }
             : {
+                by,
                 ...(typeof text === "string" && text !== message.text ? { text } : {}),
                 ...(typeof context === "string" && context !== "" ? { context } : {}),
-              }),
-    };
+              };
     const now = yield* DateTime.now;
     const { threadId } = message;
     const notice = noticeOf(modOutcome, saysRefusal);

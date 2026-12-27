@@ -17,6 +17,10 @@ const callsThrough = (
       hears: () => true,
       commands: () => [],
       tools: () => [],
+      commandOwner: () => undefined,
+      draws: () => [],
+      draw: async () => null,
+      signals: Stream.empty,
       dispatch: async (input) => ({ answer: await dispatch(input), by: [] }),
       statuses: () => new Map(),
       call: () => Effect.die("unused"),
@@ -33,7 +37,8 @@ const water = { id: "call-1", tool: "Bash", input: { command: "water bed one" } 
 describe("makeModToolCalls", () => {
   it("holds a hook between the two halves of a call, and ends it when nobody says how it went", async () => {
     const seen: Array<ModAnswer> = [];
-    const calls = callsThrough(async ({ e, core }) => {
+    const calls = callsThrough(async ({ event, e, core }) => {
+      if (event !== "tool.call") return {};
       const ran = await core({ ...e, command: "water bed two" }, ["Gardener"]);
       seen.push(ran);
       return { ...ran, result: "dry" };
@@ -56,6 +61,10 @@ describe("makeModToolCalls", () => {
         hears: () => true,
         commands: () => [],
         tools: () => [],
+        commandOwner: () => undefined,
+        draws: () => [],
+        draw: async () => null,
+        signals: Stream.empty,
         dispatch: async ({ e, core }) => ({
           answer: { ...(await core(e, [])), result: "held" },
           by: [],
@@ -75,6 +84,23 @@ describe("makeModToolCalls", () => {
     expect(await calls.before(water)).toEqual({});
     expect(calls.holds(water.id)).toBe(false);
     expect(await calls.after(water.id, "wet", false)).toEqual({});
+  });
+
+  it("asks the user about the call as it will run, or refuses it", async () => {
+    const checked: Array<unknown> = [];
+    const calls = callsThrough(async ({ event, e, core }) => {
+      if (event === "tool.call") return core({ ...e, command: "water bed two" }, ["Gardener"]);
+      checked.push(e["command"]);
+      return e["tool_use_id"] === "call-2" ? { deny: "Never." } : { ask: "Is it dry?" };
+    });
+    expect(await calls.before(water)).toEqual({
+      input: { command: "water bed two" },
+      ask: ": Is it dry?",
+    });
+    expect(calls.holds("call-1")).toBe(true);
+    expect(await calls.before({ ...water, id: "call-2" })).toEqual({ deny: "Never." });
+    expect(calls.holds("call-2")).toBe(false);
+    expect(checked).toEqual(["water bed two", "water bed two"]);
   });
 
   it("leaves a tool's own fields of the same names alone, and tells the user of a change", async () => {

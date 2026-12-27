@@ -110,11 +110,17 @@ function viewOf(version: UiModVersion, withCss: boolean): UiModView {
 }
 
 /** What clients receive: no page HTML, and no CSS for a client that cannot apply it. */
-export function clientUiMod(mod: StoredUiMod, withCss: boolean, problem?: string): UiMod {
+export function clientUiMod(
+  mod: StoredUiMod,
+  withCss: boolean,
+  problem?: string,
+  draws: UiMod["draws"] = [],
+): UiMod {
   return {
     id: mod.id,
     enabled: mod.enabled,
     ...(problem === undefined ? {} : { problem }),
+    ...(draws.length === 0 ? {} : { draws }),
     approved: mod.approved && viewOf(mod.approved, withCss),
     pending: mod.pending && {
       ...mod.pending,

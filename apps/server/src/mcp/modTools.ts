@@ -6,16 +6,11 @@ import * as ModHost from "../modHost/ModHost.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 
-export const MOD_TOOL_PREFIX = "mod_";
 const TOOL_LIMIT_MS = 10 * 60_000;
 
-/** The names agents see. Two mods may add tools of one name. */
-const nameOf = ({ mod, name }: Pick<ModHost.ModTool, "mod" | "name">) =>
-  `${MOD_TOOL_PREFIX}${mod.replaceAll("-", "_")}_${name}`.slice(0, 64);
-
 export const modToolList = (host: ModHost.ModHost["Service"]) =>
-  [...new Map(host.tools().map((tool) => [nameOf(tool), tool]))].map(([name, tool]) => ({
-    name,
+  host.tools().map((tool) => ({
+    name: ModHost.modToolName(tool),
     description: tool.description,
     inputSchema: tool.inputSchema,
     tool,
@@ -46,7 +41,7 @@ export const callModTool = Effect.fn("ModTools.call")(function* (
     host.dispatch({
       event: "tool.run",
       e: { tool: found.name, input, thread: thread?.threadId },
-      core: async () => ({ deny: `The mod does not answer its tool "${found.name}".` }),
+      core: async () => ({ deny: `The mod has no "tool.run" hook for "${found.name}".` }),
       signal,
       only: found.mod,
       limitMs: TOOL_LIMIT_MS,

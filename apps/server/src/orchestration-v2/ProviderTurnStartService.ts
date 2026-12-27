@@ -430,6 +430,22 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 
 const RESUME_PROMPT = "Continue where you left off.";
 
+/** The earlier message a run resumes by hand and sends, as no provider ever got it. */
+const unsentMessageOf = (
+  run: OrchestrationV2Run,
+  attempt: Pick<OrchestrationV2RunAttempt, "reason">,
+  context: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns" | "messages"
+  >,
+) => {
+  const source =
+    run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart"
+      ? unsentManualContinuationSource(run, context)
+      : undefined;
+  return source && context.messages.find(({ id }) => id === source.userMessageId);
+};
+
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
@@ -1354,10 +1370,7 @@ export const layer: Layer.Layer<
       const resumeSource = manualResume
         ? unsentManualContinuationSource(run, projection)
         : undefined;
-      const unsentResumeMessage =
-        resumeSource !== undefined
-          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
-          : undefined;
+      const unsentResumeMessage = unsentMessageOf(run, attempt, projection);
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -4122,13 +4135,12 @@ export const layer: Layer.Layer<
           // A mod may take minutes, or wait for a thread in this checkout, so its word on the
           // message is had before this start holds anything others wait for.
           if (modPrompts.mayDecide()) {
-            const { runs, messages } = yield* projectionStore.getThreadRecords(
-              input.threadId,
-              ["runs", "messages"],
-              { runIds: [input.runId], messageRunIds: [input.runId], messageRoles: ["user"] },
-            );
-            const run = runs[0];
-            const message = messages.find(({ id }) => id === run?.userMessageId);
+            const context = yield* projectionStore.getTurnStartContext(input.threadId, input.runId);
+            const run = context.runs.find(({ id }) => id === input.runId);
+            const attempt = context.attempts.find(({ id }) => id === run?.activeAttemptId);
+            const message =
+              (run && attempt && unsentMessageOf(run, attempt, context)) ??
+              context.messages.find(({ id }) => id === run?.userMessageId);
             if (run?.status === "starting" && message !== undefined) {
               yield* modPrompts.apply(message, {
                 runId: run.id,

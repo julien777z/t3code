@@ -99,7 +99,7 @@ describe("Pi orchestration prompt section", () => {
     const bridge = await loadMcpBridge({ browserToolsAvailable: true });
     const hook = bridge.handlers.get("before_agent_start")!;
     for (const event of events) {
-      const result = await hook(event, { ui: { notify: assert.fail } });
+      const result = await hook(event, { ui: { input: noMods, notify: assert.fail } });
       assert.isDefined(result);
       assert.isTrue(result!.systemPrompt.startsWith(`${event.systemPrompt}\n\n`));
       assert.include(result!.systemPrompt, "orchestrator_capabilities");
@@ -108,14 +108,14 @@ describe("Pi orchestration prompt section", () => {
       const withoutBrowser = await loadMcpBridge();
       assert.notInclude(
         (await withoutBrowser.handlers.get("before_agent_start")!(event, {
-          ui: { notify: assert.fail },
+          ui: { input: noMods, notify: assert.fail },
         }))!.systemPrompt,
         "## T3 Code browser",
       );
       const sections = {};
       await hook(
         { systemPrompt: "base", systemPromptOptions: { sections } },
-        { ui: { notify: assert.fail } },
+        { ui: { input: noMods, notify: assert.fail } },
       );
       assert.include(JSON.stringify(sections), "## T3 Code browser");
     }
@@ -127,7 +127,7 @@ describe("Pi orchestration prompt section", () => {
     const start = () =>
       bridge.handlers.get("before_agent_start")!(
         { systemPrompt: "base", systemPromptOptions: { sections } },
-        { ui: { notify: assert.fail } },
+        { ui: { input: noMods, notify: assert.fail } },
       );
     assert.isUndefined(await start());
     assert.include(sections.t3_code_orchestration, t3CodeOrchestrationSections(false)[0]!);
@@ -233,7 +233,7 @@ describe("Pi MCP tool results", () => {
 describe("Pi MCP tool exposure", () => {
   const discoveryContext = {
     model: { api: "anthropic-messages" },
-    ui: { notify: () => undefined },
+    ui: { input: noMods, notify: () => undefined },
   };
 
   it("keeps orchestration direct and optional bridge tools discoverable on modern Pi", async () => {
@@ -299,7 +299,10 @@ describe("Pi MCP tool exposure", () => {
       activatesOnRegistration: true,
     });
     const event = { systemPrompt: "" };
-    const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    const gatewayContext = {
+      model: { api: "openai-completions" },
+      ui: { input: noMods, notify: assert.fail },
+    };
     await bridge.handlers.get("session_start")!(event, gatewayContext);
     await bridge.handlers.get("model_select")!(event, discoveryContext);
     await bridge.handlers.get("before_agent_start")!(event, discoveryContext);
@@ -466,7 +469,7 @@ describe("Pi MCP tool schemas", () => {
     });
     await bridge.handlers.get("session_start")!(
       { systemPrompt: "" },
-      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+      { model: { api: "openai-completions" }, ui: { input: noMods, notify: assert.fail } },
     );
     const aliases = bridge.tools.filter((tool) => tool.name.startsWith("mcp__t3_code__"));
     assert.isAbove(aliases.length, 0);

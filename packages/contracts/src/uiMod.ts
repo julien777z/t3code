@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 
 export const UiModId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,47})$/));
 export type UiModId = typeof UiModId.Type;
@@ -86,11 +86,93 @@ const pendingFields = {
 
 export const UI_MOD_PROBLEM_MAX_LENGTH = 300;
 
+/** Where code can draw: a finished tool call, a finished message, and a thread's header. */
+export const UiModPlace = Schema.Literals(["tool", "message", "header"]);
+export type UiModPlace = typeof UiModPlace.Type;
+
+const DrawnText = Schema.String.check(Schema.isMaxLength(10_000));
+const DrawnTone = Schema.optional(
+  Schema.Literals(["default", "muted", "primary", "success", "warning", "danger"]),
+);
+/** 0 to 6, in steps of the theme's spacing. */
+const DrawnGap = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })));
+
+const drawnLeaves = [
+  /** What T3 Code draws there itself. */
+  Schema.Struct({ type: Schema.Literal("original") }),
+  Schema.Struct({
+    type: Schema.Literal("text"),
+    text: DrawnText,
+    tone: DrawnTone,
+    size: Schema.optional(Schema.Literals(["small", "normal", "large"])),
+    bold: Schema.optional(Schema.Boolean),
+    mono: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("button"),
+    label: DrawnText.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+    /** The `ui.call` its press makes. */
+    action: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+    data: Schema.optional(Schema.Json),
+    /** Whose button it is. The server fills it in. */
+    mod: Schema.optional(UiModId),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("link"),
+    text: DrawnText,
+    url: Schema.String.check(Schema.isPattern(/^https:\/\//u), Schema.isMaxLength(2_000)),
+  }),
+  Schema.Struct({ type: Schema.Literal("code"), text: DrawnText }),
+  /** `value` runs from 0 to 1. */
+  Schema.Struct({
+    type: Schema.Literal("progress"),
+    value: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+    tone: DrawnTone,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("image"),
+    /** The bytes themselves, so drawing loads nothing. */
+    src: Schema.String.check(
+      Schema.isPattern(/^data:image\/(?:png|jpeg|webp|gif);base64,/u),
+      Schema.isMaxLength(500_000),
+    ),
+    width: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 800 })),
+    height: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 800 })),
+    alt: Schema.optional(DrawnText),
+  }),
+] as const;
+type DrawnLeaf = (typeof drawnLeaves)[number]["Type"];
+export interface UiModBox {
+  readonly type: "box";
+  readonly direction?: "row" | "column" | undefined;
+  readonly gap?: number | undefined;
+  readonly padding?: number | undefined;
+  readonly border?: boolean | undefined;
+  readonly children: ReadonlyArray<UiModDrawing>;
+}
+/** What code draws in a place. Each client draws it with its own components. */
+export type UiModDrawing = DrawnLeaf | UiModBox;
+export const UiModDrawing: Schema.Codec<UiModDrawing> = Schema.Union([
+  ...drawnLeaves,
+  Schema.Struct({
+    type: Schema.Literal("box"),
+    direction: Schema.optional(Schema.Literals(["row", "column"])),
+    gap: DrawnGap,
+    padding: DrawnGap,
+    border: Schema.optional(Schema.Boolean),
+    children: Schema.Array(Schema.suspend((): Schema.Codec<UiModDrawing> => UiModDrawing)).check(
+      Schema.isMaxLength(100),
+    ),
+  }),
+]);
+
 export const UiMod = Schema.Struct({
   id: UiModId,
   enabled: Schema.Boolean,
   /** Why its code does not run, while it is on. */
   problem: Schema.optional(Schema.String.check(Schema.isMaxLength(UI_MOD_PROBLEM_MAX_LENGTH))),
+  /** Where its running code draws. Clients ask only for rows of these places. */
+  draws: Schema.optional(Schema.Array(UiModPlace)),
   approved: Schema.NullOr(UiModView),
   pending: Schema.NullOr(Schema.Struct({ ...pendingFields, version: Schema.NullOr(UiModView) })),
 });
@@ -133,6 +215,43 @@ export type UiModCallInput = typeof UiModCallInput.Type;
 
 export const UiModCallResult = Schema.Struct({ value: Schema.optional(Schema.Json) });
 export type UiModCallResult = typeof UiModCallResult.Type;
+
+/** What a client asks mods to draw: rows on its screen, at places some mod draws. */
+export const UiModDrawInput = Schema.Struct({
+  threadId: ThreadId,
+  rows: Schema.Array(
+    Schema.Struct({
+      place: UiModPlace,
+      /** The tool call or message. Without it, the thread's header. */
+      itemId: Schema.optional(TurnItemId),
+    }),
+  ).check(Schema.isMaxLength(50)),
+});
+export type UiModDrawInput = typeof UiModDrawInput.Type;
+
+export const UiModDrawResult = Schema.Struct({
+  /** In the order asked. Null where T3 Code's own drawing stays. */
+  drawings: Schema.Array(Schema.NullOr(UiModDrawing)),
+});
+export type UiModDrawResult = typeof UiModDrawResult.Type;
+
+/** What code does on the user's screens, as it happens. */
+export const UiModSignal = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("toast"),
+    mod: UiModId,
+    /** The mod's name, so the user knows who says it. */
+    name: Schema.String,
+    text: Schema.String.check(Schema.isMaxLength(500)),
+    tone: Schema.Literals(["info", "success", "warning", "error"]),
+  }),
+  /** Shows a mod's panel beside a thread, on screens that show the thread. */
+  Schema.Struct({ type: Schema.Literal("open"), mod: UiModId, threadId: ThreadId }),
+  Schema.Struct({ type: Schema.Literal("sound"), mod: UiModId, src: Schema.String }),
+  /** What the mod draws changed. */
+  Schema.Struct({ type: Schema.Literal("redraw"), mod: UiModId }),
+]);
+export type UiModSignal = typeof UiModSignal.Type;
 
 export const UiModDeleteInput = Schema.Struct({ id: UiModId });
 export type UiModDeleteInput = typeof UiModDeleteInput.Type;

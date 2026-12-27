@@ -2300,6 +2300,29 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           Effect.map((settings) => settings.agentFeedback.mode),
           Effect.orElseSucceed(() => "off" as const),
         );
+        const systemMessage = [
+          t3OrchestrationSystemPrompt(
+            mcp !== undefined,
+            mcp?.capabilities?.has("device") === true,
+            mcp?.capabilities?.has("preview") === true,
+          ),
+          mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
+          buildRuntimeInstructions({
+            harness: "GitHub Copilot CLI",
+            agentFeedback: mcp === undefined ? "off" : agentFeedback,
+            runtimePolicy: policy,
+          }),
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n");
+        const ownSections = [{ name: "t3-code", text: systemMessage }];
+        const { composeInstructions } = host;
+        const sections =
+          composeInstructions === undefined
+            ? ownSections
+            : yield* Effect.promise(() =>
+                composeInstructions(state.appThreadId, COPILOT_PROVIDER, ownSections),
+              );
         const config: SessionConfig = {
           cwd: threadCwd,
           trusted: policy.runtimeMode === "full-access",
@@ -2308,21 +2331,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           user: copilotUserSettings(
             yield* copilotCall("user.settings.get", () => client.settings()),
           ),
-          systemMessage: [
-            t3OrchestrationSystemPrompt(
-              mcp !== undefined,
-              mcp?.capabilities?.has("device") === true,
-              mcp?.capabilities?.has("preview") === true,
-            ),
-            mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
-            buildRuntimeInstructions({
-              harness: "GitHub Copilot CLI",
-              agentFeedback: mcp === undefined ? "off" : agentFeedback,
-              runtimePolicy: policy,
-            }),
-          ]
-            .filter((part) => part !== undefined)
-            .join("\n\n"),
+          systemMessage: sections.map(({ text }) => text).join("\n\n"),
         };
         const configKey = sessionConfigKey(config);
         if (state.session !== null) {

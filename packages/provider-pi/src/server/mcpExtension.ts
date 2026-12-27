@@ -659,6 +659,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
     if (answer.held === true) heldByMods.add(event.toolCallId);
 
+    if (typeof answer.ask === "string") {
+      const agreed = await ctx.ui.confirm(
+        `Allow ${event.toolName}?`,
+        `${answer.ask}\n\n${toolInputSummary(event.input)}`,
+        ctx.signal === undefined ? {} : { signal: ctx.signal },
+      );
+      return agreed
+        ? undefined
+        : { block: true, reason: `${event.toolName} was declined in T3 Code.` };
+    }
+
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
@@ -877,16 +888,19 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
     reconcileDiscovery(ctx);
     const orchestration = pi.getActiveTools().includes("subagent")
       ? piMcpConfig.ORCHESTRATION_INSTRUCTIONS
       : piMcpConfig.DELEGATE_ONLY_INSTRUCTIONS;
-    const instructions =
+    const ownInstructions =
       orchestration +
       "\n\n" +
       piMcpConfig.PULL_REQUEST_LINKING_INSTRUCTIONS +
       (env(piMcpConfig.BROWSER_TOOLS_ENV) === "1" ? "\n\n" + piMcpConfig.BROWSER_INSTRUCTIONS : "");
+    // The user's mods may change them. Without an answer they stay.
+    const composed = await askMods(ctx, { compose: ownInstructions });
+    const instructions = typeof composed?.text === "string" ? composed.text : ownInstructions;
     const sections = event.systemPromptOptions?.sections;
     if (
       sections &&

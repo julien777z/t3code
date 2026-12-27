@@ -11,6 +11,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as ModHost from "../modHost/ModHost.ts";
+import { composeInstructions } from "../modHost/composeInstructions.ts";
 import { makeModToolCalls } from "../modHost/ModToolCalls.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
@@ -74,6 +75,8 @@ export const layer = Layer.effect(
         onNone: () => ({}),
         onSome: (mods) => ({
           modToolCalls: (threadId, onChanged) => makeModToolCalls(mods, threadId, onChanged),
+          composeInstructions: (threadId, provider, sections) =>
+            composeInstructions(mods, threadId, provider, sections),
         }),
       }),
       resolveAttachmentPath: (attachment) =>

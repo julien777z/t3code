@@ -8,8 +8,14 @@ export interface ToolCall {
   readonly agentId?: string | undefined;
 }
 
-/** What a provider does before the tool: refuse, run it with other input, or nothing. */
-export type BeforeTool = { readonly deny: string } | { readonly input?: Input };
+/** What a provider does before the tool: refuse, ask, run it with other input, or nothing. */
+export type BeforeTool =
+  | { readonly deny: string }
+  | {
+      readonly input?: Input;
+      /** The user has to agree first, whatever the thread's mode. This is why. */
+      readonly ask?: string;
+    };
 
 /** What changes after the tool ran. */
 export interface AfterTool {
@@ -44,6 +50,19 @@ export interface ModToolNotice {
   readonly id: string;
   readonly notice: string;
 }
+
+/** One part of the instructions T3 Code gives an agent. */
+export interface InstructionSection {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** The instructions as the user's mods want them. */
+export type ComposeInstructions<ThreadId> = (
+  threadId: ThreadId,
+  provider: string,
+  sections: ReadonlyArray<InstructionSection>,
+) => Promise<ReadonlyArray<InstructionSection>>;
 
 export type MakeModToolCalls<ThreadId> = (
   threadId: ThreadId,

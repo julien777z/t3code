@@ -155,6 +155,7 @@ import {
   resolveAttachmentPath,
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
+import { composeInstructions } from "../../modHost/composeInstructions.ts";
 import {
   answerCodexHooks,
   MOD_HOOK_HEADER,
@@ -1983,6 +1984,30 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+  };
+}
+
+/** A turn with T3 Code's own instructions as the user's mods want them. */
+async function withComposedContext(
+  host: ModHost.ModHost["Service"],
+  threadId: ThreadId,
+  params: CodexTurnStartParams,
+): Promise<CodexTurnStartParams> {
+  const entries = Object.entries(params.additionalContext ?? {});
+  const own = entries.filter(([, { kind }]) => kind === "application");
+  if (own.length === 0) return params;
+  const sections = await composeInstructions(
+    host,
+    threadId,
+    CODEX_PROVIDER,
+    own.map(([name, { value }]) => ({ name, text: value })),
+  );
+  return {
+    ...params,
+    additionalContext: Object.fromEntries([
+      ...sections.map(({ name, text }) => [name, { kind: "application" as const, value: text }]),
+      ...entries.filter(([, { kind }]) => kind !== "application"),
+    ]),
   };
 }
 
@@ -9769,7 +9794,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 );
               }
             }
-            const turnStartParams = yield* buildCodexTurnStartParams({
+            const ownParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               models,
               nativeThreadId: threadId,
@@ -9788,6 +9813,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
+            const turnStartParams =
+              modHost === undefined
+                ? ownParams
+                : yield* Effect.promise(() =>
+                    withComposedContext(modHost, turnInput.threadId, ownParams),
+                  );
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);

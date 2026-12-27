@@ -76,6 +76,10 @@ it.effect("asks mods once per message and sends the same again after that", () =
     hears: () => true,
     commands: () => [],
     tools: () => [],
+    commandOwner: () => undefined,
+    draws: () => [],
+    draw: async () => null,
+    signals: Stream.empty,
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
@@ -117,6 +121,10 @@ it.effect("lets a mod refuse a command but not change it", () => {
     hears: () => true,
     commands: () => [],
     tools: () => [],
+    commandOwner: () => undefined,
+    draws: () => [],
+    draw: async () => null,
+    signals: Stream.empty,
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
@@ -141,17 +149,21 @@ it.effect("lets a mod refuse a command but not change it", () => {
 
 it.effect("runs a mod's command, which answers itself or says what to send", () => {
   const layerHost = Layer.succeed(ModHost.ModHost, {
-    listens: () => false,
-    hears: () => false,
+    listens: () => true,
+    hears: () => true,
     commands: () => [{ mod: "beds", name: "water" }],
     tools: () => [],
+    commandOwner: (name) => (name === "water" ? { id: "beds", name: "Beds" } : undefined),
+    draws: () => [],
+    draw: async () => null,
+    signals: Stream.empty,
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
     problemOf: () => undefined,
     provide: () => {},
     statusChanges: Stream.empty,
-    dispatch: async ({ event, e, core }) =>
+    dispatch: async ({ event, e }) =>
       event === "command.run"
         ? {
             answer: {
@@ -162,7 +174,8 @@ it.effect("runs a mod's command, which answers itself or says what to send", () 
             },
             by: ["Beds"],
           }
-        : { answer: await core(e, []), by: [] },
+        : // A mod that answers messages itself, without passing them on.
+          { answer: { text: "Something else" }, by: ["Swapper"] },
   });
   return Effect.gen(function* () {
     const prompts = yield* makeModPrompts;
@@ -173,7 +186,7 @@ it.effect("runs a mod's command, which answers itself or says what to send", () 
     // No provider ever hears of it.
     assert.deepEqual(itemsAsSent([answered.message]), []);
     assert.strictEqual((yield* send("/water all")).message.text, "Water every bed");
-    assert.strictEqual((yield* send("/watering")).message.modOutcome, undefined);
+    assert.strictEqual((yield* send("/watering")).answered, undefined);
   }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
 });
 
@@ -233,6 +246,10 @@ it.effect("settles a refused steer, so it does not come back as a turn of its ow
     hears: () => true,
     commands: () => [],
     tools: () => [],
+    commandOwner: () => undefined,
+    draws: () => [],
+    draw: async () => null,
+    signals: Stream.empty,
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,

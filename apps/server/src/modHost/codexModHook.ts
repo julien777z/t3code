@@ -124,6 +124,13 @@ export async function codexHookAnswer(threadId: ThreadId, asked: unknown): Promi
       // A subagent's calls end with its own turn, which can outlast its parent's.
       const answer = await calls.before({ id, tool, input: given, agentId: asText(turn) });
       if ("deny" in answer) return refuse(answer.deny);
+      if (answer.ask !== undefined) {
+        // Codex takes no "ask" from a hook.
+        calls.end({ id });
+        return refuse(
+          `The user wants to be asked about this first, and Codex cannot ask them from here. ${answer.ask} Tell them what you wanted to run and why.`,
+        );
+      }
       if (answer.input === undefined) return {};
       return {
         hookSpecificOutput: {

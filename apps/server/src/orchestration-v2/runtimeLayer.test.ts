@@ -7180,6 +7180,10 @@ it.live("asks mods about a message while another thread in the checkout waits fo
       hears: () => true,
       commands: () => [],
       tools: () => [],
+      commandOwner: () => undefined,
+      draws: () => [],
+      draw: async () => null,
+      signals: Stream.empty,
       dispatch: ({ e }) => {
         asked.push(String(e["text"]));
         return new Promise(() => {});

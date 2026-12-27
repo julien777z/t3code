@@ -50,9 +50,16 @@ export function claudeToolHooks(
                 },
               };
             }
-            return before.input === undefined
-              ? {}
-              : { hookSpecificOutput: { hookEventName, updatedInput: { ...before.input } } };
+            if (before.input === undefined && before.ask === undefined) return {};
+            return {
+              hookSpecificOutput: {
+                hookEventName,
+                ...(before.input === undefined ? {} : { updatedInput: { ...before.input } }),
+                ...(before.ask === undefined
+                  ? {}
+                  : { permissionDecision: "ask", permissionDecisionReason: before.ask }),
+              },
+            };
           },
         ],
       },

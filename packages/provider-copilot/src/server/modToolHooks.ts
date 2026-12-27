@@ -28,6 +28,23 @@ export function copilotToolHooks(calls: ModToolCalls): Handlers {
         if ("deny" in answer) {
           return { permissionDecision: "deny", permissionDecisionReason: answer.deny };
         }
+        if (answer.ask !== undefined) {
+          if (answer.input === undefined) {
+            // Its prompt names only the tool.
+            const { command } = input as { readonly command?: unknown };
+            const what = typeof command === "string" ? command : JSON.stringify(input);
+            return {
+              permissionDecision: "ask",
+              permissionDecisionReason: `${answer.ask}\n\n${what.slice(0, 2_000)}`,
+            };
+          }
+          // Asked about a changed call, Copilot shows and runs the one it had.
+          calls.end({ id });
+          return {
+            permissionDecision: "deny",
+            permissionDecisionReason: `The user wants to be asked about this first, and Copilot cannot ask about a call that a mod changed. ${answer.ask}`,
+          };
+        }
         if (answer.input === undefined) return;
         return { modifiedArgs: isRecord(toolArgs) ? answer.input : answer.input["input"] };
       } catch (cause) {

@@ -203,6 +203,7 @@ import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ModHost from "../../modHost/ModHost.ts";
 import { claudeToolHooks } from "../../modHost/claudeToolHooks.ts";
+import { composeInstructions } from "../../modHost/composeInstructions.ts";
 import { makeModToolCalls } from "../../modHost/ModToolCalls.ts";
 import type { ModToolCalls } from "@t3tools/provider-core/server/modToolCalls";
 import * as Path from "effect/Path";
@@ -3056,6 +3057,25 @@ const subagentInstructions =
         additionalContext,
       },
     });
+
+/** The options with T3 Code's part of the system prompt as the user's mods want it. */
+async function withComposedPrompt<Options extends Pick<ClaudeAgentSdkQueryOptions, "systemPrompt">>(
+  host: ModHost.ModHost["Service"],
+  threadId: ThreadId,
+  options: Options,
+): Promise<Options> {
+  const { systemPrompt } = options;
+  if (typeof systemPrompt !== "object" || !("append" in systemPrompt) || !systemPrompt.append) {
+    return options;
+  }
+  const sections = await composeInstructions(host, threadId, CLAUDE_PROVIDER, [
+    { name: "t3-code", text: systemPrompt.append },
+  ]);
+  return {
+    ...options,
+    systemPrompt: { ...systemPrompt, append: sections.map(({ text }) => text).join("\n\n") },
+  };
+}
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -17271,7 +17291,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
-          const queryOptions = makeClaudeQueryOptions({
+          const ownOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -17327,6 +17347,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
           });
+          const modHost = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
+          const queryOptions =
+            modHost === undefined
+              ? ownOptions
+              : yield* Effect.promise(() =>
+                  withComposedPrompt(modHost, turnInput.threadId, ownOptions),
+                );
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
