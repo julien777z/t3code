@@ -182,6 +182,12 @@ import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.t
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import { drawModRows } from "./modHost/modRows.ts";
+import { typedForMods } from "./modHost/modTyping.ts";
+import { withModCommands } from "./modHost/modCommands.ts";
+import * as ModHost from "./modHost/ModHost.ts";
+import * as UiMods from "./uiMods.ts";
+import { decideUiMod } from "./UiModApprovalWrites.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -2310,6 +2316,8 @@ export const layerServerConfigWsRpc = (options: {
       const keybindings = yield* Keybindings.Keybindings;
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+      const uiMods = yield* UiMods.UiModService;
+      const modStatuses = yield* ModHost.ModHost;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
@@ -2395,9 +2403,12 @@ export const layerServerConfigWsRpc = (options: {
           },
           { concurrency: "unbounded" },
         );
-        const commandProviders = loadOptions.usageLimitsCommand
-          ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
-          : currentProviders;
+        const commandProviders = withModCommands(
+          loadOptions.usageLimitsCommand
+            ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
+            : currentProviders,
+          modStatuses.commands(),
+        );
         const providers = loadOptions.workspaceSnapshotsOnDemand
           ? withoutWorkspaceSnapshots(
               commandProviders,
@@ -2646,10 +2657,12 @@ export const layerServerConfigWsRpc = (options: {
               return { providers: [] };
             }
             if (input.workspaceSnapshotsOnDemand !== true) return { providers };
-            const commandProviders =
+            const commandProviders = withModCommands(
               input.usageLimitsCommand === true
                 ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
-                : providers;
+                : providers,
+              modStatuses.commands(),
+            );
             if (instanceId === undefined || cwd === undefined) {
               return { providers: withoutWorkspaceSnapshots(commandProviders) };
             }
@@ -2757,6 +2770,15 @@ export const layerServerConfigWsRpc = (options: {
                   usageLimitsCommand ? withUsageLimitsCommands(providers, sources) : providers,
               ).pipe(
                 (updates) =>
+                  Stream.zipLatestWith(
+                    updates,
+                    Stream.concat(Stream.make(undefined), modStatuses.statusChanges).pipe(
+                      Stream.map(() => modStatuses.commands()),
+                      Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
+                    ),
+                    withModCommands,
+                  ),
+                (updates) =>
                   canManageProviders
                     ? Stream.zipLatestWith(
                         updates,
@@ -2800,6 +2822,31 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
+              const uiModUpdates =
+                input.uiMods === undefined
+                  ? Stream.empty
+                  : Stream.merge(
+                      uiMods.streamChanges,
+                      modStatuses.statusChanges.pipe(
+                        Stream.flatMap(() => Stream.ignore(Stream.fromEffect(uiMods.list))),
+                      ),
+                    ).pipe(
+                      Stream.map((mods) => ({
+                        version: 1 as const,
+                        type: "uiModsUpdated" as const,
+                        payload: {
+                          mods: mods.map((mod) =>
+                            UiMods.clientUiMod(
+                              mod,
+                              input.uiMods === "with-css",
+                              modStatuses.problemOf(mod.id)?.summary,
+                              modStatuses.draws(mod.id),
+                              modStatuses.hearsTyping(mod.id),
+                            ),
+                          ),
+                        },
+                      })),
+                    );
               const usageLimitSourceUpdates =
                 input.usageLimitSources === true
                   ? usageLimitSources.streamChanges.pipe(
@@ -2868,7 +2915,7 @@ export const layerServerConfigWsRpc = (options: {
                   Stream.merge(
                     settingsUpdates,
                     Stream.merge(
-                      environmentThemeUpdates,
+                      Stream.merge(environmentThemeUpdates, uiModUpdates),
                       Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
                     ),
                   ),
@@ -3490,6 +3537,8 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const uiModCommands = yield* UiMods.UiModService;
+        const modHost = yield* ModHost.ModHost;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4083,6 +4132,24 @@ const layerWsRpc = (
           [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.setEnabled(input)),
+            ),
+          [WS_METHODS.uiModsSetEnabled]: (input) => uiModCommands.setEnabled(input),
+          [WS_METHODS.uiModsDelete]: (input) => uiModCommands.delete(input.id),
+          [WS_METHODS.uiModsDecide]: (input) => decideUiMod(uiModCommands, input),
+          [WS_METHODS.uiModsCall]: (input) => modHost.call(input),
+          [WS_METHODS.uiModsSubscribeState]: ({ id }) => modHost.streamState(id),
+          [WS_METHODS.uiModsSubscribeSignals]: () => modHost.signals,
+          [WS_METHODS.uiModsDraw]: (input) =>
+            drawModRows(input).pipe(Effect.provideService(ModHost.ModHost, modHost)),
+          [WS_METHODS.uiModsTyped]: (input) => Effect.promise(() => typedForMods(modHost, input)),
+          [WS_METHODS.uiModsReview]: ({ id }) =>
+            uiModCommands.list.pipe(
+              Effect.flatMap((mods) => {
+                const mod = mods.find((candidate) => candidate.id === id);
+                return mod === undefined
+                  ? Effect.fail(UiMods.uiModFailure(id, `There is no mod named "${id}".`))
+                  : Effect.succeed(mod);
+              }),
             ),
           [WS_METHODS.homeWidgetsSubscribe]: (_input) => homeWidgets.subscribeList(),
           [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
@@ -4854,6 +4921,8 @@ const layerWsRpc = (
                 input.resource._tag === "attachment" ||
                 input.resource._tag === "native-app-icon" ||
                 input.resource._tag === "environment-theme-background" ||
+                input.resource._tag === "ui-mod-background" ||
+                input.resource._tag === "ui-mod-page" ||
                 input.resource._tag === "tool-output-image" ||
                 input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
                 // A network path is served only from the thread's project, looked up below.

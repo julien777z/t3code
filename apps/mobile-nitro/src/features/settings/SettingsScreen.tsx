@@ -98,6 +98,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "appearance";
     case "ThreadRows":
       return "thread-rows";
+    case "Mods":
+      return "mods";
     case "NavigationTabs":
       return "navigation-tabs";
     case "Chat":
@@ -354,6 +356,17 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`density`,
           ],
           open: openPage("ThreadRows"),
+        },
+        {
+          id: "mods",
+          icon: "square.on.square",
+          title: m(msg("Mods")),
+          terms: [
+            msg({ context: "settings search keyword" })`panels`,
+            msg({ context: "settings search keyword" })`background`,
+            msg({ context: "settings search keyword" })`customize`,
+          ],
+          open: openPage("Mods"),
         },
         {
           id: "navigation-tabs",

@@ -63,7 +63,7 @@ const MAX_THEME_TOTAL_BYTES = 2 * 1024 * 1024;
 
 /** A theme's background is `<id>.<extension>` beside `<id>.json`; earlier extensions win. */
 const THEME_BACKGROUND_EXTENSIONS = ["webp", "png", "jpg", "jpeg"] as const;
-const MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
+export const MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
 
 interface PublishedThemes {
   readonly seq: number;

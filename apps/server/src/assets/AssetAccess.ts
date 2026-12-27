@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts/assets";
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentThemeId } from "@t3tools/contracts/server";
+import { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
 import {
   hostPreviewMimeTypeFromExtension,
   isWorkspaceAudioPreviewPath,
@@ -49,6 +50,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
+import * as UiMods from "../uiMods.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -192,6 +194,21 @@ const AssetClaimsSchema = Schema.Union([
   }),
   Schema.Struct({
     version: Schema.Literal(1),
+    kind: Schema.Literal("ui-mod-background"),
+    modId: UiModId,
+    revision: UiModRevision,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("ui-mod-page"),
+    modId: UiModId,
+    revision: UiModRevision,
+    page: UiModPage,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
     kind: Schema.Literal("tool-output-image"),
     threadId: ThreadId,
     itemId: TurnItemId,
@@ -230,6 +247,7 @@ export type ResolvedAsset =
       readonly bytes: Uint8Array;
       readonly mimeType: string;
     }
+  | { readonly kind: "ui-mod-page"; readonly html: string }
   | {
       readonly kind: "source-control-media";
       readonly url: string;
@@ -936,6 +954,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = `${input.resource.themeId}-background`;
       break;
     }
+    // Mods go to every client too, so any client may read their images and pages.
+    case "ui-mod-background": {
+      const { modId, revision } = input.resource;
+      claims = { version: 1, kind: "ui-mod-background", modId, revision, expiresAt };
+      fileName = `${modId}-background`;
+      break;
+    }
+    case "ui-mod-page": {
+      const { modId, revision, page } = input.resource;
+      claims = { version: 1, kind: "ui-mod-page", modId, revision, page, expiresAt };
+      fileName = `${modId}-${page}.html`;
+      break;
+    }
     case "native-app-icon": {
       claims = {
         version: 1,
@@ -1102,6 +1133,26 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     return image ? ({ kind: "bytes", ...image } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "ui-mod-page") {
+    const config = yield* ServerConfig.ServerConfig;
+    const version = UiMods.readUiModVersion(config, claims.modId, claims.revision);
+    const html = UiMods.uiModPageHtml(version, claims.page);
+    return html === null ? null : ({ kind: "ui-mod-page", html } satisfies ResolvedAsset);
+  }
+
+  if (claims.kind === "ui-mod-background") {
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const image = UiMods.readUiModVersion(config, claims.modId, claims.revision)?.background?.image;
+    if (image === undefined) return null;
+    const bytes = yield* fileSystem
+      .readFile(UiMods.uiModImagePath(config, image))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (bytes === null || !UiMods.isUiModImageIntact(image, bytes)) return null;
+    const type = image.endsWith(".jpg") ? "jpeg" : image.slice(image.lastIndexOf(".") + 1);
+    return { kind: "bytes", bytes, mimeType: `image/${type}` } satisfies ResolvedAsset;
   }
 
   if (claims.kind === "environment-theme-background") {

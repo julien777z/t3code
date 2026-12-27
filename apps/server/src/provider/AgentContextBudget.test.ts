@@ -28,6 +28,8 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
 import * as HomeWidgets from "../homeWidgets.ts";
+import * as UiMods from "../uiMods.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
@@ -206,6 +208,7 @@ const layerIdentityAndStores = Layer.mergeAll(
   DocumentText.layer,
   EnvironmentThemeService.layer,
   HomeWidgets.layer,
+  UiMods.layer,
   HostResources.layer,
   ProjectStore.layer,
   ProjectionStoreV2.layer,
@@ -229,6 +232,7 @@ const layerIdentityAndStores = Layer.mergeAll(
 ).pipe(Layer.provideMerge(layerSecrets));
 
 const layerVcs = Layer.mergeAll(
+  EnvironmentAuth.layer,
   ServerBrowser.layer,
   GitVcsDriver.layer,
   VcsDriverRegistry.layer,

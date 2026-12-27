@@ -24,6 +24,12 @@ describe("t3code/no-layout-command-approval-writes", () => {
   );
 
   rule.invalid(
+    "reports an MCP toolkit importing the write side of mod approvals",
+    `import { decideUiMod } from "../../../UiModApprovalWrites.ts";
+     export const decide = decideUiMod;`,
+  );
+
+  rule.invalid(
     "reports a re-export",
     `export * from "./workspace/LayoutCommandApprovalWrites.ts";`,
   );

@@ -122,6 +122,7 @@ import {
   ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
+import { UiModDrawn } from "./UiModDrawn.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
@@ -2101,7 +2102,17 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   return (
     <View layout={entry.continuesWorkLog ? ACTIVITY_GROUP_CONT : ACTIVITY_GROUP_END}>
       {entry.activities.map((activity) => (
-        <WorkRow key={activity.id} row={activity} expanded={expanded.has(activity.id)} />
+        <UiModDrawn
+          key={activity.id}
+          threadRef={threadRef}
+          row={
+            isFinishedItem(activity.projectedItem.item)
+              ? { place: "tool", itemId: activity.projectedItem.item.id }
+              : null
+          }
+        >
+          <WorkRow row={activity} expanded={expanded.has(activity.id)} />
+        </UiModDrawn>
       ))}
     </View>
   );
@@ -2120,7 +2131,22 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
   );
 });
 
+const isFinishedItem = ({ status }: OrchestrationV2ProjectedTurnItem["item"]) =>
+  status === "completed" || status === "failed";
+
 function TimelineEntryContent(props: { readonly row: TimelineRow }) {
+  const { threadRef } = useActions();
+  const { entry } = props.row;
+  if (entry.type !== "message") return <OwnEntryContent row={props.row} />;
+  const { id, streaming } = entry.message;
+  return (
+    <UiModDrawn threadRef={threadRef} row={streaming ? null : { place: "message", messageId: id }}>
+      <OwnEntryContent row={props.row} />
+    </UiModDrawn>
+  );
+}
+
+function OwnEntryContent(props: { readonly row: TimelineRow }) {
   const { entry } = props.row;
   switch (entry.type) {
     case "message":

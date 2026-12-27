@@ -462,6 +462,11 @@ export interface ChatComposerHandle {
     text: string,
     options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
   ) => boolean;
+  /** Changes the whole text, if it is still `expected`, and puts the cursor in it. */
+  replaceText: (
+    expected: string,
+    next: { readonly text: string; readonly cursor: number },
+  ) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean; trusted: boolean },
@@ -4677,6 +4682,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         countPreparingComposerImages(attachmentTargetKey) > 0 ||
         pendingDraftWork.has(attachmentTargetKey),
       insertTextAtEnd: insertComposerTextAtEndStable,
+      replaceText: (expected, next) =>
+        canInsertComposerText &&
+        promptRef.current === expected &&
+        applyPromptReplacementStable(0, expected.length, next.text, {
+          expandedCursorAfterReplace: next.cursor,
+        }),
       pasteTextAtEnd: (clipboardData, options) => {
         if (!canInsertComposerText) return false;
         const shortcutArmed = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);

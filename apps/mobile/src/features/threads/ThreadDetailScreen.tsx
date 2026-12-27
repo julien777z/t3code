@@ -265,6 +265,8 @@ import { useThreadHasSubagents, useThreadTurnSubagents } from "./ThreadAgentsShe
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
+import { UiModBackground } from "./UiModBackground";
+import { UiModStrips } from "./UiModStrips";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
@@ -1940,6 +1942,7 @@ function ThreadDetailBody(
                 : "absolute inset-0 bg-screen"
             }
           />
+          <UiModBackground environmentId={props.environmentId} area="conversation" />
           <RenderErrorBoundary
             key={selectedThreadKey}
             resetKeys={[props.threadCwd]}
@@ -2123,6 +2126,11 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                    />
+                    <UiModStrips
+                      environmentId={props.environmentId}
+                      threadRef={props.selectedThreadDetailRef}
+                      composerDraftKey={props.composerDraftKey}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

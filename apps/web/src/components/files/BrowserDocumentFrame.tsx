@@ -40,9 +40,7 @@ import {
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
 import {
-  lazy,
   type ReactNode,
-  Suspense,
   useContext,
   useEffect,
   useEffectEvent,
@@ -51,6 +49,7 @@ import {
   useState,
 } from "react";
 import { isElectron } from "~/env";
+import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
@@ -96,7 +95,7 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 
 export const isPdfPreviewFile = (path: string): boolean => /\.pdf$/i.test(path);
 
-const PdfViewer = lazy(() => import("./PdfViewer"));
+const PdfViewer = lazyPanel(() => import("./PdfViewer"), <FileSurfaceLoading />);
 
 // The document stays mounted while each revision gets a fresh PDF.js document.
 function PdfDocument(props: {
@@ -155,21 +154,19 @@ function PdfDocumentRevision(props: {
       className="block h-full min-h-0 w-full flex-1 border-0 bg-white"
     />
   ) : (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <PdfViewer
-        src={props.src}
-        title={props.title}
-        isLocalFile={props.isLocalFile}
-        positionKey={props.positionKey}
-        reconnects={props.reconnects}
-        initialView={props.initialView}
-        onViewChange={props.onViewChange}
-        onOpenLink={(url, event) => {
-          void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
-        }}
-        actions={props.actions}
-      />
-    </Suspense>
+    <PdfViewer
+      src={props.src}
+      title={props.title}
+      isLocalFile={props.isLocalFile}
+      positionKey={props.positionKey}
+      reconnects={props.reconnects}
+      initialView={props.initialView}
+      onViewChange={props.onViewChange}
+      onOpenLink={(url, event) => {
+        void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
+      }}
+      actions={props.actions}
+    />
   );
 }
 
@@ -389,6 +386,10 @@ export function HtmlRenderDocument(props: {
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
+  /** The page loaded, so it can receive messages. */
+  readonly onLoaded?: (() => void) | undefined;
+  /** Any other message, sent while the reader is using the page. */
+  readonly onPageMessage?: ((data: unknown) => void) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
@@ -575,7 +576,9 @@ export function HtmlRenderDocument(props: {
     const imageRequest = readHtmlRenderImageRequest(event.data);
     if (imageRequest !== undefined) {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
+      return;
     }
+    props.onPageMessage?.(event.data);
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
@@ -615,6 +618,7 @@ export function HtmlRenderDocument(props: {
           }
           // Covers a theme change that landed while the page was loading.
           postTheme();
+          props.onLoaded?.();
           postShortcuts();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.

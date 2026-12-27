@@ -72,6 +72,7 @@ import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsSc
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
+import { ModsScreen } from "./ModsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
@@ -103,6 +104,7 @@ const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
 const StandardAppearanceScreen = standardSettings(AppearanceScreen);
 const StandardThreadRowsScreen = standardSettings(ThreadRowsScreen);
+const StandardModsScreen = standardSettings(ModsScreen);
 const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
 const StandardChatScreen = standardSettings(ChatScreen);
 const StandardKeyboardScreen = standardSettings(KeyboardScreen);
@@ -203,6 +205,12 @@ export function SettingsTab() {
         component={StandardThreadRowsScreen}
         getId={() => "ThreadRows"}
         options={{ title: m(msg("Thread rows")) }}
+      />
+      <SettingsStack.Screen
+        name="Mods"
+        component={StandardModsScreen}
+        getId={() => "Mods"}
+        options={{ title: m(msg("Mods")) }}
       />
       <SettingsStack.Screen
         name="NavigationTabs"

@@ -341,6 +341,8 @@ import {
   type ThreadFeedReflowAnchor,
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
+import { UiModDrawn } from "./UiModDrawn";
+import { useUiModsDraw } from "../../state/ui-mod-drawings";
 import {
   collapsedWorkLogHeight,
   joinedWorkGroupHeight,
@@ -5319,6 +5321,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     openPreview(markdownLinkScope, { file: source });
   });
 
+  const modsDrawTools = useUiModsDraw(props.environmentId, "tool");
   // Without this, every row above the viewport is assumed to be
   // estimatedItemSize tall, and scrolling up through unmeasured content
   // corrects each row's height as it mounts — the feed visibly jumps.
@@ -5345,7 +5348,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "thinking":
         return WORK_GROUP_TOGGLE_HEIGHT;
       case "activity-group":
-        if (entry.activities[0]?.projectedItem.item.type === "subagent") {
+        if (modsDrawTools || entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
         }
         if (isContextCompactionActivityGroup(entry) || isContextHandoffActivityGroup(entry)) {
@@ -5475,66 +5478,75 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               iconColor={iconSubtleColor}
             />
           ) : null}
-          {renderFeedEntry(info, {
-            m,
-            onWorkGroupResize: (key, height) => {
-              if (gapSeamsByRow.has(key) || info.index === setupAnchorIndex) return;
-              listRef.current?.setItemSize(key, { width: 0, height });
-            },
-            detailRef: props.detailRef,
-            formatMessageTime,
-            environmentId: props.environmentId,
-            dispatchingMessageId: props.dispatchingMessageId,
-            pendingFoldMessageId,
-            setupFoldRowId,
-            worktreeSetup: props.worktreeSetup,
-            setupDetailsOpen,
-            onOpenSetupDetails: openSetupDetails,
-            onEditPendingMessage: props.onEditPendingMessage,
-            onOpenAgents: props.onOpenAgents,
-            onUseArtifactTemplate: props.onUseArtifactTemplate,
-            canCiteInThread: props.canCiteInThread === true,
-            onCiteAssistantText: props.onCiteAssistantText,
-            threadId: props.threadId,
-            copiedRowId,
-            expandedWorkRows,
-            workRowSizing,
-            workGroupScrollPositions,
-            expandedWorkRowHeights,
-            unsettledTurnId,
-            runlessWorkActive,
-            compactionLabelsByEntryId,
-            locale,
-            onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
-            onCopyWorkRow,
-            onToggleWorkGroup,
-            onToggleWorkRow,
-            onToggleToolRow,
-            onToggleUserMessage,
-            onToggleTurnFold,
-            onPressPreview,
-            onPlaybackStart: onInlinePlaybackStart,
-            markdownLinkHandlers,
-            renderMarkdownImage,
-            renderViewedImage,
-            renderReasoning,
-            iconSubtleColor,
-            replyActionSize,
-            screenColor,
-            userBubbleColor,
-            markdownStyles,
-            reviewCommentColors,
-            reviewCommentBubbleWidth,
-            themeAppearance,
-            duoColumns,
-            userBubbleMaxWidth,
-            markdownContentWidth,
-            contentWidth,
-            threadTitle: props.threadTitle,
-            skills: props.skills,
-            workspaceRoot: props.workspaceRoot,
-            workflowOpening,
-          })}
+          <UiModDrawn
+            threadRef={props.detailRef ?? null}
+            row={
+              info.item.type === "message" && !info.item.message.streaming
+                ? { place: "message", messageId: info.item.message.id }
+                : null
+            }
+          >
+            {renderFeedEntry(info, {
+              m,
+              onWorkGroupResize: (key, height) => {
+                if (gapSeamsByRow.has(key) || info.index === setupAnchorIndex) return;
+                listRef.current?.setItemSize(key, { width: 0, height });
+              },
+              detailRef: props.detailRef,
+              formatMessageTime,
+              environmentId: props.environmentId,
+              dispatchingMessageId: props.dispatchingMessageId,
+              pendingFoldMessageId,
+              setupFoldRowId,
+              worktreeSetup: props.worktreeSetup,
+              setupDetailsOpen,
+              onOpenSetupDetails: openSetupDetails,
+              onEditPendingMessage: props.onEditPendingMessage,
+              onOpenAgents: props.onOpenAgents,
+              onUseArtifactTemplate: props.onUseArtifactTemplate,
+              canCiteInThread: props.canCiteInThread === true,
+              onCiteAssistantText: props.onCiteAssistantText,
+              threadId: props.threadId,
+              copiedRowId,
+              expandedWorkRows,
+              workRowSizing,
+              workGroupScrollPositions,
+              expandedWorkRowHeights,
+              unsettledTurnId,
+              runlessWorkActive,
+              compactionLabelsByEntryId,
+              locale,
+              onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
+              onCopyWorkRow,
+              onToggleWorkGroup,
+              onToggleWorkRow,
+              onToggleToolRow,
+              onToggleUserMessage,
+              onToggleTurnFold,
+              onPressPreview,
+              onPlaybackStart: onInlinePlaybackStart,
+              markdownLinkHandlers,
+              renderMarkdownImage,
+              renderViewedImage,
+              renderReasoning,
+              iconSubtleColor,
+              replyActionSize,
+              screenColor,
+              userBubbleColor,
+              markdownStyles,
+              reviewCommentColors,
+              reviewCommentBubbleWidth,
+              themeAppearance,
+              duoColumns,
+              userBubbleMaxWidth,
+              markdownContentWidth,
+              contentWidth,
+              threadTitle: props.threadTitle,
+              skills: props.skills,
+              workspaceRoot: props.workspaceRoot,
+              workflowOpening,
+            })}
+          </UiModDrawn>
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard
               key={props.threadId}

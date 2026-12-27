@@ -106,6 +106,8 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { itemsAsSent } from "../modHost/modOutcome.ts";
+import { makeModPrompts } from "../modHost/ModPrompts.ts";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -428,6 +430,22 @@ export const isProviderTurnStartRunStateMissingError = Schema.is(
 
 const RESUME_PROMPT = "Continue where you left off.";
 
+/** The earlier message a run resumes by hand and sends, as no provider ever got it. */
+const unsentMessageOf = (
+  run: OrchestrationV2Run,
+  attempt: Pick<OrchestrationV2RunAttempt, "reason">,
+  context: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns" | "messages"
+  >,
+) => {
+  const source =
+    run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart"
+      ? unsentManualContinuationSource(run, context)
+      : undefined;
+  return source && context.messages.find(({ id }) => id === source.userMessageId);
+};
+
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
@@ -498,6 +516,7 @@ export const layer: Layer.Layer<
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const modPrompts = yield* makeModPrompts;
     const fileSystem = yield* FileSystem.FileSystem;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
@@ -675,6 +694,8 @@ export const layer: Layer.Layer<
                 const request = turnItems.find((item) => item.type === "run_interrupt_request");
                 return request?.type === "run_interrupt_request" ? request.message : undefined;
               }),
+              // A missed Stop request leaves a `closeSessionOnStop` session open.
+              Effect.retry({ times: 2 }),
               Effect.catchCause(() => Effect.undefined),
             ),
       };
@@ -752,6 +773,10 @@ export const layer: Layer.Layer<
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
               "type" | "title" | "input" | "output" | "exitCode"
+            >
+          | Pick<
+              Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
+              "type" | "title" | "message" | "level"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
         /** Checked right before the write; false leaves the run as it is. */
@@ -1345,11 +1370,7 @@ export const layer: Layer.Layer<
       const resumeSource = manualResume
         ? unsentManualContinuationSource(run, projection)
         : undefined;
-      const unsentResumeMessage =
-        resumeSource !== undefined
-          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
-          : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      const unsentResumeMessage = unsentMessageOf(run, attempt, projection);
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1381,6 +1402,54 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const {
+        message: providerMessage,
+        refused,
+        answered,
+      } = yield* modPrompts.apply(unsentResumeMessage ?? message, {
+        runId: run.id,
+        nodeId: rootNode.id,
+        saysRefusal: false,
+      });
+      if (refused !== undefined) {
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "refused-by-mod",
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title: "A mod refused this message",
+            failure: makeProviderFailure({ class: "validation_error", message: refused }),
+          },
+        });
+        return;
+      }
+      if (answered !== undefined) {
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "answered-by-mod",
+          status: "completed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "system_notice",
+            title: null,
+            message: answered,
+            level: "info",
+          },
+        });
+        return;
+      }
       if (
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
@@ -2473,7 +2542,7 @@ export const layer: Layer.Layer<
             if (commandMessageIds.has(source.userMessageId)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
-          const attachments = missedHistory.flatMap((item) =>
+          const attachments = itemsAsSent(missedHistory).flatMap((item) =>
             "type" in item &&
             item.type === "user_message" &&
             item.runId !== null &&
@@ -3257,7 +3326,9 @@ export const layer: Layer.Layer<
       const handedOffAttachments =
         unansweredRunIds.size === 0
           ? []
-          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
+          : itemsAsSent(
+              yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]),
+            )
               .filter(
                 (item) =>
                   item.type === "user_message" &&
@@ -3483,7 +3554,12 @@ export const layer: Layer.Layer<
           ];
           if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
             const { modelSwitch: _shownByHandoff, ...userItem } = prompt;
-            items.push(userItem);
+            // The row was read before mods decided about the message.
+            const { modOutcome } = providerMessage;
+            items.push({
+              ...userItem,
+              ...(providerMessage.id === message.id && modOutcome ? { modOutcome } : {}),
+            });
           }
           for (const item of items) {
             events.push({
@@ -3915,6 +3991,8 @@ export const layer: Layer.Layer<
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
           ? yield* joinWaitingSteers({
+              // A mod answers for each message alone, so one it may change is steered in by itself.
+              keepsOwnTurn: modPrompts.isWaiting,
               run,
               providerMessage,
               promptText: userText,
@@ -4054,6 +4132,23 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          // A mod may take minutes, or wait for a thread in this checkout, so its word on the
+          // message is had before this start holds anything others wait for.
+          if (modPrompts.mayDecide()) {
+            const context = yield* projectionStore.getTurnStartContext(input.threadId, input.runId);
+            const run = context.runs.find(({ id }) => id === input.runId);
+            const attempt = context.attempts.find(({ id }) => id === run?.activeAttemptId);
+            const message =
+              (run && attempt && unsentMessageOf(run, attempt, context)) ??
+              context.messages.find(({ id }) => id === run?.userMessageId);
+            if (run?.status === "starting" && message !== undefined) {
+              yield* modPrompts.apply(message, {
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                saysRefusal: false,
+              });
+            }
+          }
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(

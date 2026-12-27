@@ -1,3 +1,5 @@
+import { threadListImageAtom } from "../../state/uiMods.ts";
+import { OVER_IMAGE_STYLE } from "./ThreadListRow.tsx";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -182,11 +184,12 @@ export function PendingTaskRow(props: {
   const handleAction = (id: string): Promise<boolean> =>
     id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
+  const overImage = useAtomValue(threadListImageAtom) !== null;
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
       onPress={() => void openPendingTask(task, props.environmentLabel)}
-      style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
+      style={overImage ? OVER_IMAGE_STYLE : sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
         layout={{
@@ -291,7 +294,7 @@ export function PendingTaskRow(props: {
           },
         ]}
         resetKey={`${task.key}:${failed ? task.failure : ""}`}
-        background={sidebarPane ? theme.drawer : theme.screen}
+        background={overImage ? "transparent" : sidebarPane ? theme.drawer : theme.screen}
         {...(sidebarPane
           ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }
           : {})}

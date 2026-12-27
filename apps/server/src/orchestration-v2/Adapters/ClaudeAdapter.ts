@@ -201,6 +201,11 @@ import * as Schedule from "effect/Schedule";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as ModHost from "../../modHost/ModHost.ts";
+import { claudeToolHooks } from "../../modHost/claudeToolHooks.ts";
+import { composeInstructions } from "../../modHost/composeInstructions.ts";
+import { makeModToolCalls } from "../../modHost/ModToolCalls.ts";
+import type { ModToolCalls } from "@t3tools/provider-core/server/modToolCalls";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -3053,6 +3058,25 @@ const subagentInstructions =
       },
     });
 
+/** The options with T3 Code's part of the system prompt as the user's mods want it. */
+async function withComposedPrompt<Options extends Pick<ClaudeAgentSdkQueryOptions, "systemPrompt">>(
+  host: ModHost.ModHost["Service"],
+  threadId: ThreadId,
+  options: Options,
+): Promise<Options> {
+  const { systemPrompt } = options;
+  if (typeof systemPrompt !== "object" || !("append" in systemPrompt) || !systemPrompt.append) {
+    return options;
+  }
+  const sections = await composeInstructions(host, threadId, CLAUDE_PROVIDER, [
+    { name: "t3-code", text: systemPrompt.append },
+  ]);
+  return {
+    ...options,
+    systemPrompt: { ...systemPrompt, append: sections.map(({ text }) => text).join("\n\n") },
+  };
+}
+
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
@@ -3083,6 +3107,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  /** The hooks through which mods see tool calls. */
+  readonly toolHooks?: ClaudeQueryOptions["hooks"];
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3263,9 +3289,13 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.toolHooks !== undefined
       ? {
           hooks: {
+            ...input.toolHooks,
             ...(deviceInstructions || browserInstructions
               ? {
                   SubagentStart: [
@@ -3363,6 +3393,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_environment_links",
   "mcp__t3-code__t3_mcp_servers_read",
   "mcp__t3-code__t3_theme_read",
+  "mcp__t3-code__t3_mods_read",
   "mcp__t3-code__t3_widget_list",
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
@@ -8173,6 +8204,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         let announcedTurn: ActiveClaudeTurnContext | null = null;
         // Completes when a turn is announced or a wake is retired; replaced each time.
         let turnChange = Deferred.makeUnsafe<void>();
+        // Of the live query. Its hooks wait for tools that nobody will report on once it ends.
+        let endModToolCalls: ModToolCalls["end"] = () => {};
+        yield* Effect.addFinalizer(() => Effect.sync(() => endModToolCalls("everyone")));
         const announceTurnChange = Effect.suspend(() => {
           const changed = turnChange;
           turnChange = Deferred.makeUnsafe<void>();
@@ -16927,9 +16961,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
+          const modToolCalls = Option.getOrUndefined(
+            Option.map(yield* Effect.serviceOption(ModHost.ModHost), (host) =>
+              makeModToolCalls(host, turnInput.threadId, ({ id, notice }) => {
+                void runPromise(
+                  Effect.gen(function* () {
+                    const active = yield* Ref.get(activeTurn);
+                    const turn = active ?? (yield* Ref.get(queryContext))?.lastTurn ?? null;
+                    if (turn === null) return;
+                    yield* emitSystemNotice(turn, `mod:${id}`, notice, {
+                      level: "info",
+                      sessionScoped: active === null,
+                    });
+                  }).pipe(Effect.ignoreCause({ log: true })),
+                );
+              }),
+            ),
+          );
+          endModToolCalls("everyone");
+          endModToolCalls = (whose) => modToolCalls?.end(whose);
           const onStop: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
+                // What was refused, or never answered for, will not be heard of again. Subagents
+                // work on in the background.
+                if (hookInput.hook_event_name === "Stop") modToolCalls?.end({ agentId: undefined });
                 const activeNativeThreadId =
                   (yield* Ref.get(queryContext))?.nativeThreadId ?? nativeThreadId;
                 if (hookInput.hook_event_name === "Stop" && hookInput.session_crons !== undefined) {
@@ -17235,7 +17291,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
-          const queryOptions = makeClaudeQueryOptions({
+          const ownOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -17285,11 +17341,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(modToolCalls === undefined ? {} : { toolHooks: claudeToolHooks(modToolCalls) }),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
           });
+          const modHost = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
+          const queryOptions =
+            modHost === undefined
+              ? ownOptions
+              : yield* Effect.promise(() =>
+                  withComposedPrompt(modHost, turnInput.threadId, ownOptions),
+                );
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
@@ -18324,6 +18388,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
               });
             }
+            endModToolCalls({ agentId: undefined });
             yield* Ref.update(interruptedTurns, (current) => {
               const next = new Set(current);
               next.add(turnInput.providerTurnId);
@@ -19702,26 +19767,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             stop.accepted = true;
           }),
-          awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(
-            function* ({ providerThread, taskIds, awaited, needsUserAction }) {
-              const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
-              if (requestedNativeThreadId == null) return { matched: [] };
+          awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(function* ({
+            providerThread,
+            taskIds,
+            awaited,
+            needsUserAction,
+          }) {
+            const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (requestedNativeThreadId == null) return { matched: [] };
+            const readTasks = Effect.gen(function* () {
               const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
               const roster = rosterForNativeThread(
                 yield* Ref.get(pendingBackgroundTasksByNativeThread),
                 nativeThreadId,
               );
               const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
-              if (matched.length === 0) {
-                const listed = yield* Ref.get(listedBackgroundTaskIds);
-                if (taskIds.some((taskId) => listed.has(taskId))) {
-                  return { matched, unmatchedKind: "finished" as const };
-                }
-                // A full history has dropped ids, so an absent one may still have been listed.
-                return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
-                  ? { matched, unmatchedKind: "never_listed" as const }
-                  : { matched };
-              }
+              return { nativeThreadId, roster, matched };
+            });
+            const markTasks = Effect.gen(function* () {
+              const tasks = yield* readTasks;
+              const { nativeThreadId, matched } = tasks;
+              if (matched.length === 0) return tasks;
               if (awaited) {
                 yield* addTaskIdsToNativeThreadSet(
                   awaitedBackgroundTasksByNativeThread,
@@ -19757,19 +19823,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 active?.nativeThreadId === nativeThreadId ? active : null,
               );
-              if (!awaited) return { matched };
-              // Marked above like any other, so a wait that needs the user shows once the main run ends.
-              // But these tasks stop when their subagent ends its turn, so they cannot wake it.
-              const wakes = matched.filter((taskId) => {
-                const owner = roster.get(taskId)?.parentTaskId;
-                return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
-              });
-              return wakes.length > 0
-                ? { matched: wakes }
-                : { matched: wakes, unmatchedKind: "foreground_subagent" as const };
-            },
-            (effect) => sdkMessageLock.withPermits(1)(effect),
-          ),
+              return tasks;
+            }).pipe(sdkMessageLock.withPermits(1));
+
+            const known = yield* readTasks;
+            // A busy session holds the lock past the caller's timeout. Tasks already on the roster need
+            // no answer from it: their mark is queued now, ahead of the message that ends this turn.
+            // Any other ID has to wait for the queued messages, which may list it.
+            const allKnown = taskIds.every((taskId) => known.roster.has(taskId));
+            if (allKnown) {
+              yield* markTasks.pipe(Effect.forkIn(sessionScope, { startImmediately: true }));
+            }
+            const { roster, matched } = allKnown ? known : yield* markTasks;
+            if (matched.length === 0) {
+              const listed = yield* Ref.get(listedBackgroundTaskIds);
+              if (taskIds.some((taskId) => listed.has(taskId))) {
+                return { matched, unmatchedKind: "finished" as const };
+              }
+              // A full history has dropped ids, so an absent one may still have been listed.
+              return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
+                ? { matched, unmatchedKind: "never_listed" as const }
+                : { matched };
+            }
+            if (!awaited) return { matched };
+            // Marked above like any other, so a wait that needs the user shows once the main run ends.
+            // But these tasks stop when their subagent ends its turn, so they cannot wake it.
+            const wakes = matched.filter((taskId) => {
+              const owner = roster.get(taskId)?.parentTaskId;
+              return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
+            });
+            return wakes.length > 0
+              ? { matched: wakes }
+              : { matched: wakes, unmatchedKind: "foreground_subagent" as const };
+          }),
           interruptTurn,
           stopSubagent: Effect.fn("ClaudeAdapter.stopSubagent")(function* (input) {
             const existing = yield* Ref.get(queryContext);

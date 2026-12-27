@@ -149,6 +149,10 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as ModHost from "./modHost/ModHost.ts";
+import * as ModServices from "./modHost/ModServices.ts";
+import * as ModThreads from "./modHost/ModThreads.ts";
+import * as UiMods from "./uiMods.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -863,6 +867,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  ModServices.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  ModThreads.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(RuntimeLayer.layerEventSink, ProjectionStoreV2.layer, IdAllocator.layer),
+    ),
+  ),
   Layer.effectDiscard(
     Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
@@ -906,7 +916,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
+  Layer.provideMerge(Layer.mergeAll(EnvironmentTheme.layer, HomeWidgets.layer)),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -923,7 +933,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
   // reference, so the runtime layer shares it.
-  Layer.provideMerge(ProviderInstallationGate.layer),
+  // Mods sit here too, so that the adapters can run tool calls through them.
+  Layer.provideMerge(
+    Layer.merge(
+      ProviderInstallationGate.layer,
+      ModHost.layer.pipe(Layer.provideMerge(UiMods.layer)),
+    ),
+  ),
   // Provider hydration builds the Claude runner, which reports agents to the same scanner the
   // terminal and preview layers share.
   Layer.provideMerge(layerPortScanner),

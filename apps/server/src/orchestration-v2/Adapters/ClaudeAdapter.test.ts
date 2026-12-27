@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
+import * as ModHost from "../../modHost/ModHost.ts";
+import { idleModHost } from "../../modHost/ModHost.testkit.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
@@ -23,7 +25,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, expect } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -79,6 +81,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -101,6 +104,7 @@ import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
+import { UiAuditToolkit, UiModsToolkit } from "../../mcp/toolkits/uiMods/tools.ts";
 import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
@@ -912,6 +916,8 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       ...Object.values(ProjectToolkit.tools),
       ...Object.values(EnvironmentToolkit.tools),
       ...Object.values(ThemeToolkit.tools),
+      ...Object.values(UiModsToolkit.tools),
+      ...Object.values(UiAuditToolkit.tools),
       ...Object.values(HomeWidgetToolkit.tools),
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
@@ -9122,6 +9128,56 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["interrupted", "closed"] as const)(
+    "tells a mod that a tool it waits for did not run once the turn is %s",
+    (how) => {
+      const heard: Array<string | undefined> = [];
+      const layerHost = Layer.succeed(ModHost.ModHost, {
+        ...idleModHost,
+        listens: (event) => event === "tool.call",
+        hears: () => true,
+        dispatch: async ({ e, core }) => {
+          const answer = await core(e, []);
+          heard.push(answer.deny);
+          return { answer, by: [] };
+        },
+      });
+      return Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const h = yield* makeClaudeHarness().pipe(Scope.provide(scope));
+        yield* h.startTurn("Water the beds.");
+        const hook = h.claude.openedInputs()[0]!.options.hooks!.PreToolUse![0]!.hooks[0]!;
+        yield* Effect.promise(() =>
+          hook(
+            {
+              hook_event_name: "PreToolUse",
+              tool_name: "Bash",
+              tool_input: { command: "water bed one" },
+              tool_use_id: "toolu_beds",
+              session_id: NATIVE_SESSION,
+              transcript_path: "",
+              cwd: "",
+            },
+            "toolu_beds",
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepEqual(heard, []);
+        if (how === "interrupted") {
+          const active = yield* h.harness.awaitEventOf("provider_turn.updated");
+          yield* h.runtime.interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: active.providerTurn.id,
+          });
+        } else {
+          yield* Scope.close(scope, Exit.void);
+        }
+        yield* Effect.promise(() => expect.poll(() => heard).toEqual(["The tool did not run."]));
+        yield* Scope.close(scope, Exit.void);
+      }).pipe(Effect.provide(Layer.merge(layerAdapterTest, layerHost)));
+    },
+  );
+
   // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
   it.effect.each([
     { version: "2.1.324", head: "tool result" },
@@ -9653,6 +9709,77 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks a running task awaited while the session is stuck on another message", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              {
+                name: "probe.server",
+                status: "connected",
+                tools: [
+                  {
+                    name: "show_weather",
+                    _meta: { ui: { resourceUri: "ui://probe/weather.html" } },
+                  },
+                ],
+              },
+            ]),
+            readMcpResource: () =>
+              Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(Effect.fail(claudeRunnerError("readMcpResource", "unavailable"))),
+              ),
+          },
+        },
+      });
+      yield* h.startTurn("Run tests and show the weather.");
+      yield* h.claude.emitAndWait(
+        F.init({
+          capabilities: [
+            "mcp_tool_ui_meta_v1",
+            "mcp_read_resource_v1",
+            "mcp_call_result_not_for_model_v1",
+          ],
+        }),
+      );
+      yield* h.claude.emitAndWait(
+        F.bgTasksChanged([
+          { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Run tests" },
+        ]),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "app-call", name: "mcp__probe_server__show_weather", input: {} }),
+      );
+      yield* h.claude.emit(
+        F.toolResult(
+          { toolUseId: "app-call", content: "{}" },
+          { toolUseResult: { content: "{}", structuredContent: {} } },
+        ),
+      );
+      yield* Deferred.await(reading);
+
+      const waiting = yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID],
+        awaited: true,
+      }).pipe(Effect.timeoutOption("15 seconds"), Effect.forkScoped);
+      yield* TestClock.adjust("15 seconds");
+      const answer = yield* Fiber.join(waiting);
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(answer, Option.some({ matched: [WAKE_TASK_ID] }));
+
+      yield* h.harness.awaitMatchingEvent(() =>
+        rosterEvents(h).some((event) =>
+          event.providerThread.pendingBackgroundTasks?.some((task) => task.awaited === true),
+        ),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>

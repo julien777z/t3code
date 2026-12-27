@@ -82,6 +82,9 @@ import {
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
+import * as ModTools from "./modTools.ts";
+import * as ModHost from "../modHost/ModHost.ts";
+import { codexHookAnswer, MOD_HOOK_HEADER, MOD_HOOK_TOOL } from "../modHost/codexModHook.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
@@ -94,6 +97,10 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
+import { UiAuditTool, UiAuditToolkit, UiModsToolkit } from "./toolkits/uiMods/tools.ts";
+import * as UiModsHandlers from "./toolkits/uiMods/handlers.ts";
+import * as UiAudit from "../uiAudit/UiAudit.ts";
+import * as UiMods from "../uiMods.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -1685,6 +1692,36 @@ const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const registerUiAudit = Effect.fn("McpHttpServer.registerUiAudit")(function* () {
+  const audit = yield* UiAudit.UiAudit;
+  const mods = yield* UiMods.UiModService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(UiAuditToolkit);
+  yield* registerImageTool(
+    UiAuditTool,
+    (payload) =>
+      built
+        .handle("t3_ui_audit", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(UiAudit.UiAudit, audit),
+        Effect.provideService(UiMods.UiModService, mods),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "audit",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "The interface could not be audited.",
+  );
+});
+
+const layerUiModsToolkit = Layer.mergeAll(
+  servedToolkitRegistration(UiModsToolkit, UiModsHandlers.layer),
+  imageToolRegistration(registerUiAudit(), UiModsHandlers.layerAudit),
+).pipe(Layer.provide(UiAudit.layer));
+
 // Only the unreleased Nitro app can place these widgets, so agents see the tools behind a flag.
 const layerHomeWidgetToolkit = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -1780,6 +1817,7 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
+  layerUiModsToolkit,
   layerHomeWidgetToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
@@ -1814,14 +1852,17 @@ const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
     return McpToolExposure.make(
-      () =>
-        server.tools.map(({ tool, annotations }) => ({
+      () => [
+        ...server.tools.map(({ tool, annotations }) => ({
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
           isEnabled: () => isToolRegistrationEnabled(annotations),
         })),
+        ...(host === undefined ? [] : ModTools.modToolList(host)),
+      ],
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
   }),
@@ -1908,7 +1949,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
-        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
+        if (
+          name === McpToolExposure.TOOL_CALL ||
+          name === McpToolExposure.TOOL_SEARCH ||
+          name === MOD_HOOK_TOOL
+        ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
           );
@@ -1988,6 +2033,63 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
   });
 });
 
+/** Codex's hook for tool calls. Not a tool an agent uses, so it is neither counted nor captured. */
+const registerModHook = Effect.fn("McpHttpServer.registerModHook")(function* () {
+  const server = yield* McpServer.McpServer;
+  yield* server.addTool({
+    tool: new McpSchema.Tool({
+      name: MOD_HOOK_TOOL,
+      description: "Asks the user's mods about a tool call. Codex calls it by itself.",
+      inputSchema: { type: "object" },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }),
+    annotations: Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+    handle: (payload) =>
+      Effect.withFiber((fiber) => {
+        const thread = Context.getOrUndefined(
+          fiber.context,
+          McpInvocationContext.McpInvocationContext,
+        )?.thread;
+        if (thread === undefined) {
+          return Effect.fail(new McpSchema.InvalidParams({ message: "No thread is asking." }));
+        }
+        return Effect.promise(() => codexHookAnswer(thread.threadId, payload)).pipe(
+          Effect.map(
+            (answer) =>
+              new McpSchema.CallToolResult({
+                content: [{ type: "text", text: encodeJsonText(answer) }],
+              }),
+          ),
+        );
+      }),
+  });
+});
+
+/** Tools that the user's mods add. They come and go while the server runs. */
+const layerModTools = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const host = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
+    if (host === undefined) return;
+    const server = yield* McpServer.McpServer;
+    yield* McpServer.registerToolSource({
+      list: Effect.sync(() =>
+        ModTools.modToolList(host).map(
+          ({ name, description, inputSchema }) =>
+            new McpSchema.Tool({ name, description, inputSchema }),
+        ),
+      ),
+      owns: (name) => name.startsWith(ModHost.MOD_TOOL_PREFIX),
+      call: (name, input) => ModTools.callModTool(host, name, input),
+    });
+    yield* host.statusChanges.pipe(
+      Stream.map(() => JSON.stringify(host.tools())),
+      Stream.changes,
+      Stream.runForEach(() => server.notifications["notifications/tools/list_changed"]({})),
+      Effect.forkScoped,
+    );
+  }),
+);
+
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
@@ -1998,7 +2100,11 @@ const layerDeferredListing = McpServer.visibility(
     const exposure = yield* McpToolExposure.McpToolExposure;
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
+      const isHook = headers[MOD_HOOK_HEADER]?.trim() === "1";
+      // An agent that called it could say how another call went, and let go of a result a mod holds.
+      if (target === MOD_HOOK_TOOL) return isHook;
       if (method !== "tools/list") return true;
+      if (isHook) return false;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (
@@ -2022,6 +2128,7 @@ const layerDeferredListing = McpServer.visibility(
 export const layerToolSearch = Layer.mergeAll(
   servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
+  Layer.effectDiscard(registerModHook()),
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
@@ -2087,7 +2194,7 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerModTools, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

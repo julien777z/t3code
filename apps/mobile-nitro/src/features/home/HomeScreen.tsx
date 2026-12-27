@@ -1,6 +1,9 @@
+import { threadListEnvironment, uiModAreaBackground } from "@t3tools/client-runtime/ui-mods";
+import { shownUiModsAtom, threadListImageAtom } from "../../state/uiMods.ts";
+import { UiModBackground } from "../thread/UiModBackground.tsx";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -133,7 +136,7 @@ import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
-  environmentServerConfigsAtom,
+  threadGroupEnvironmentIdsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
   useDeadlinePassed,
@@ -685,7 +688,10 @@ function ChatsContent() {
   const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
   const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
-  const serverConfigs = useAtomValueWhileVisible(environmentServerConfigsAtom, focused);
+  const threadGroupEnvironmentIds = useAtomValueWhileVisible(
+    threadGroupEnvironmentIdsAtom,
+    focused,
+  );
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();
   const changeQuery = useCallback((text: string) => {
@@ -831,7 +837,7 @@ function ChatsContent() {
             project.archivedAt == null &&
             connectedEnvironmentIds.has(environmentId) &&
             operateScopes.get(environmentId)?.canOperate === true &&
-            serverConfigs.get(environmentId)?.settings.threadGroupsEnabled === true
+            threadGroupEnvironmentIds.has(environmentId)
             ? (projectDisplayNameByKey.get(`${environmentId}:${projectId}`) ?? project.title)
             : null;
         },
@@ -844,7 +850,7 @@ function ChatsContent() {
       projectDisplayNameByKey,
       connectedEnvironmentIds,
       operateScopes,
-      serverConfigs,
+      threadGroupEnvironmentIds,
       labelByEnvironmentId,
     ],
   );
@@ -1462,6 +1468,18 @@ function ChatsContent() {
   useLayoutEffect(() => spacing?.subscribe(), [spacing]);
   const gap = spacing === null ? 0 : shelfGap;
   const renderers = spacing?.renderers ?? chatRenderers;
+  const imageEnvironment = threadListEnvironment(
+    environmentFilter === "all" ? null : environmentFilter,
+    filterEnvironments,
+  );
+  const hasImage = useAtomValue(
+    shownUiModsAtom(imageEnvironment),
+    (mods) => uiModAreaBackground(mods, "sidebar") !== null,
+  );
+  const listImage = hasImage ? imageEnvironment : null;
+  const setListImage = useAtomSet(threadListImageAtom);
+  // Rows render in the native list's own trees, where a React context does not reach.
+  useLayoutEffect(() => setListImage(listImage), [listImage, setListImage]);
   const chatsList = useMemo(
     () => (
       <List
@@ -1899,7 +1917,16 @@ function ChatsContent() {
         railCompose
       />
       {hasAnyThreads ? (
-        chatsList
+        <View layout={{ flex: 1 }}>
+          {listImage === null ? null : (
+            <UiModBackground
+              environmentId={listImage}
+              area="sidebar"
+              surface={inSidebar ? theme.drawer : theme.screen}
+            />
+          )}
+          {chatsList}
+        </View>
       ) : (
         <HomeEmptyState
           title={emptyState.title}

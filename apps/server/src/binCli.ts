@@ -35,6 +35,7 @@ import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/theme.ts";
+import type { modsCommand } from "./cli/mods.ts";
 import type { threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
@@ -147,6 +148,7 @@ type LoadedCliSubcommand =
   | typeof sshHelperCommand
   | typeof servicePreflightCommand
   | typeof themeCommand
+  | typeof modsCommand
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
@@ -312,6 +314,11 @@ function makeSubcommandEntries(
       load: () => import("./cli/theme.ts").then((m) => m.themeCommand),
     },
     {
+      name: "mods",
+      description: "List, turn off or delete the mods agents added to T3 Code.",
+      load: () => import("./cli/mods.ts").then((m) => m.modsCommand),
+    },
+    {
       name: "trace",
       description: "Inspect the local server trace file.",
       load: () => import("./cli/trace.ts").then((m) => m.traceCommand),
@@ -393,6 +400,8 @@ async function buildCli({
       ),
     ),
     Command.withSubcommands(subcommands),
+    // Scripts read a command's result from stdout. runServerCommand switches this back.
+    Command.provideSync(References.LogToStderr, true),
   );
 }
 

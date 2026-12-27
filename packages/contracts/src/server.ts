@@ -45,6 +45,7 @@ import {
   decodeSparseServerSettings,
 } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
+import { UiMod } from "./uiMod.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -1287,6 +1288,8 @@ export const ServerConfig = Schema.Struct({
    * subscriber the same array twice per connect.
    */
   environmentThemes: Schema.optional(Schema.Array(EnvironmentTheme)),
+  /** Stream-only and opt-in, like `environmentThemes`. */
+  uiMods: Schema.optional(Schema.Array(UiMod)),
   /** Stream-only and opt-in; the source stream emits the current set on subscribe. */
   usageLimitSources: Schema.optional(UsageLimitSourceSnapshots),
   /** Stream-only and opt-in, like `usageLimitSources`; absent while there is none. */
@@ -1471,6 +1474,7 @@ export function serverConfigSnapshotDigest(config: ServerConfig): string {
     serverTime: _serverTime,
     lastEventLoopStall: _lastEventLoopStall,
     environmentThemes: _environmentThemes,
+    uiMods: _uiMods,
     usageLimitSources: _usageLimitSources,
     hostPressure: _hostPressure,
     providers,
@@ -1522,6 +1526,7 @@ export function expandSnapshotUnchangedConfig(
 ): ServerConfig {
   const {
     environmentThemes: _themes,
+    uiMods: _mods,
     usageLimitSources: _sources,
     hostPressure: _pressure,
     lastEventLoopStall: _stall,
@@ -1596,6 +1601,13 @@ export const ServerConfigStreamEnvironmentThemesUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamEnvironmentThemesUpdatedEvent =
   typeof ServerConfigStreamEnvironmentThemesUpdatedEvent.Type;
 
+export const ServerConfigStreamUiModsUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("uiModsUpdated"),
+  payload: Schema.Struct({ mods: Schema.Array(UiMod) }),
+});
+export type ServerConfigStreamUiModsUpdatedEvent = typeof ServerConfigStreamUiModsUpdatedEvent.Type;
+
 export const ServerConfigUsageLimitSourcesUpdatedPayload = Schema.Struct({
   sources: UsageLimitSourceSnapshots,
 });
@@ -1661,6 +1673,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamSettingsPatchedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
+  ServerConfigStreamUiModsUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
   ServerConfigStreamDiscoveryUpdatedEvent,

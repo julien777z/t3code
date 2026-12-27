@@ -12,6 +12,7 @@ import {
   type ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts/server";
 import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
+import type { UiModSubscription } from "@t3tools/contracts/uiMod";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -57,6 +58,8 @@ export interface ServerConfigSubscriptionOptions {
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
+  /** Leave out on a client that shows no mods. */
+  readonly uiMods?: UiModSubscription;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -187,6 +190,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       // Pressure is live-only.
       const {
         environmentThemes: _themes,
+        uiMods: _mods,
         usageLimitSources: _sources,
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
@@ -275,6 +279,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           }
         : {}),
       ...(environmentThemes ? { environmentThemes: true } : {}),
+      ...(subscription.uiMods === undefined ? {} : { uiMods: subscription.uiMods }),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),

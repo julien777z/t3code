@@ -252,6 +252,15 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** An agent's edit to a mod, waiting for the user. */
+  UiModReview: { readonly environmentId: EnvironmentId; readonly modId: string };
+  /** A mod's panel, beside the thread it was opened from. */
+  ThreadUiMod: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly modId: string;
+    readonly title: string;
+  };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadWorkspace: {
@@ -339,6 +348,7 @@ export type SettingsRoutes = {
   Language: undefined;
   Appearance: undefined;
   ThreadRows: undefined;
+  Mods: undefined;
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;
@@ -460,3 +470,7 @@ export type TabRoutes = {
   UsageTab: undefined;
   SettingsTab: undefined;
 };
+
+/** The Settings tab registers both lists, and a name in both stops the app from starting. */
+type RoutesInBoth = keyof SettingsRoutes & keyof DetailRoutes;
+true satisfies [RoutesInBoth] extends [never] ? true : RoutesInBoth;

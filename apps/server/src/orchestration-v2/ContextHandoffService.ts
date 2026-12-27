@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { itemsAsSent } from "../modHost/modOutcome.ts";
 import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2AppThread,
@@ -614,7 +615,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const excerptChars = Math.floor(historyBudget / 8);
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
-      function* (input: {
+      function* (given: {
         readonly threadId: ThreadId;
         readonly targetRunId: RunId;
         readonly toProviderThreadId: ProviderThreadId;
@@ -622,6 +623,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly createdAt: DateTime.Utc;
       }) {
+        // What mods took out or refused stays out of every provider's context.
+        const input = { ...given, items: itemsAsSent(given.items) };
         const handoffId = yield* idAllocator.allocate
           .contextHandoff({
             threadId: input.threadId,
@@ -680,7 +683,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     );
 
     const prepareForkDelta = Effect.fn("orchestrationV2.contextHandoff.prepareForkDelta")(
-      function* (input: {
+      function* (given: {
         readonly sourceThreadId: ThreadId;
         readonly targetThreadId: ThreadId;
         readonly targetRunId: RunId;
@@ -693,6 +696,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         readonly deltaItems: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly createdAt: DateTime.Utc;
       }) {
+        // What mods took out or refused stays out of every provider's context.
+        const input = { ...given, deltaItems: itemsAsSent(given.deltaItems) };
         const handoffId = yield* idAllocator.allocate
           .contextHandoff({
             threadId: input.targetThreadId,
@@ -758,7 +763,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
 
     const prepareProviderHandoff = Effect.fn(
       "orchestrationV2.contextHandoff.prepareProviderHandoff",
-    )(function* (input: {
+    )(function* (given: {
       readonly threadId: ThreadId;
       readonly targetRunId: RunId;
       readonly transferId: OrchestrationV2ContextHandoff["transferId"];
@@ -775,6 +780,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly createdAt: DateTime.Utc;
     }) {
+      // What mods took out or refused stays out of every provider's context.
+      const input = { ...given, items: itemsAsSent(given.items) };
       const handoffId = yield* idAllocator.allocate
         .contextHandoff({
           threadId: input.threadId,
@@ -863,7 +870,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
 
     const prepareSideChatContext = Effect.fn(
       "orchestrationV2.contextHandoff.prepareSideChatContext",
-    )(function* (input: Parameters<ContextHandoffServiceV2Shape["prepareSideChatContext"]>[0]) {
+    )(function* (given: Parameters<ContextHandoffServiceV2Shape["prepareSideChatContext"]>[0]) {
+      // What mods took out or refused stays out of every provider's context.
+      const input = { ...given, parentItems: itemsAsSent(given.parentItems) };
       const handoffId = yield* idAllocator.allocate
         .contextHandoff({
           threadId: input.threadId,

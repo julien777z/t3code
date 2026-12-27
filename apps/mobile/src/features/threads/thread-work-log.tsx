@@ -85,6 +85,7 @@ import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { UiModDrawn } from "./UiModDrawn";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 import {
   formatItemFullDetail,
@@ -557,6 +558,9 @@ interface ThreadWorkLogProps {
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
+const isFinishedToolRow = ({ projectedItem: { item } }: ThreadFeedActivity) =>
+  item.status === "completed" || item.status === "failed";
+
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
   const fetchTurnItem = useAtomQueryRunner(orchestrationEnvironment.turnItem, {
     reportFailure: false,
@@ -574,22 +578,27 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     });
   };
   const renderRow = (row: ThreadFeedActivity) => (
-    <ThreadWorkLogRow
+    <UiModDrawn
       key={row.id}
-      row={row}
-      anchorKey={props.anchorKey}
-      copied={props.copiedRowId === row.id}
-      detailRef={props.detailRef}
-      expanded={props.expandedRows[row.id] ?? false}
-      environmentId={props.environmentId}
-      iconSubtleColor={props.iconSubtleColor}
-      onCopyRow={handleCopyRow}
-      onToggleRow={props.onToggleRow}
-      renderImage={props.renderImage}
-      renderReasoning={props.renderReasoning}
-      onPressPreview={props.onPressPreview}
-      themeAppearance={props.themeAppearance}
-    />
+      threadRef={props.detailRef ?? null}
+      row={isFinishedToolRow(row) ? { place: "tool", itemId: row.projectedItem.item.id } : null}
+    >
+      <ThreadWorkLogRow
+        row={row}
+        anchorKey={props.anchorKey}
+        copied={props.copiedRowId === row.id}
+        detailRef={props.detailRef}
+        expanded={props.expandedRows[row.id] ?? false}
+        environmentId={props.environmentId}
+        iconSubtleColor={props.iconSubtleColor}
+        onCopyRow={handleCopyRow}
+        onToggleRow={props.onToggleRow}
+        renderImage={props.renderImage}
+        renderReasoning={props.renderReasoning}
+        onPressPreview={props.onPressPreview}
+        themeAppearance={props.themeAppearance}
+      />
+    </UiModDrawn>
   );
 
   if (props.activities.length === 0) {

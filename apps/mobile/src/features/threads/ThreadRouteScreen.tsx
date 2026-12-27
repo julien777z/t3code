@@ -138,6 +138,7 @@ import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/s
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
+import { useShownUiMods } from "../../state/ui-mods";
 import {
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
@@ -1589,6 +1590,7 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
+  const uiMods = useShownUiMods(environmentId ?? null);
   const hasSubagents = useThreadHasSubagents(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
@@ -1617,6 +1619,20 @@ function ThreadRouteContent(
       icon: "terminal",
       selected: activity?.kind === "background",
       onPress: () => toggleActivity("background"),
+    });
+  }
+  for (const { id, panel } of props.inspectorPresentation ? [] : uiMods) {
+    if (!panel || !environmentId || !threadId) continue;
+    activityItems.push({
+      id: `ui-mod-${id}`,
+      title: panel.title,
+      icon: "square.on.square",
+      onPress: () =>
+        navigation.navigate("ThreadUiMod", {
+          environmentId,
+          threadId: ThreadId.make(threadId),
+          modId: id,
+        }),
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length

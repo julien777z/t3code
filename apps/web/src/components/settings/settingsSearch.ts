@@ -25,6 +25,7 @@ export type SettingsPath =
   | "/settings/diagnostics"
   | "/settings/voice"
   | "/settings/appearance"
+  | "/settings/mods"
   | "/settings/chat"
   | "/settings/diffs"
   | "/settings/keybindings"
@@ -108,6 +109,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/projects": msg("Projects"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
+  "/settings/mods": msg("Mods"),
   "/settings/chat": msg("Chat"),
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
@@ -153,6 +155,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/general",
       "/settings/appearance",
+      "/settings/mods",
       "/settings/chat",
       "/settings/diffs",
       "/settings/keybindings",
@@ -851,6 +854,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Test model"),
     to: "/settings/voice",
     searchTerms: [msg("test voice speech model transcription recognition")],
+  },
+  {
+    id: "ui-mods",
+    title: msg("Mods"),
+    to: "/settings/mods",
+    searchTerms: [
+      msg("panels strips styles css background custom interface plugins extensions agent"),
+    ],
   },
   {
     id: "keep-running-in-tray",
@@ -1859,6 +1870,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,
+  "/settings/mods": null,
   "/settings/chat": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,

@@ -38,10 +38,12 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import type * as ModHost from "../modHost/ModHost.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import { callModTool } from "./modTools.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const here = EnvironmentId.make("environment");
@@ -744,3 +746,31 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     );
   }),
 );
+
+it.layer(makeSeededThreadsLayer())("a mod's tool", (it) => {
+  it.effect.each([
+    ["a supervised thread", supervised, false],
+    ["a plan thread", plan, false],
+    ["a full-access thread", fullAccess, true],
+    ["a read-only client", readOnlyClient, false],
+    ["a full-access client", fullAccessClient, true],
+    ["a linked environment", linkedClient, false],
+    ["an environment linked with full access", fullAccessLinkedClient, true],
+  ] as const)("called by %s", ([, scope, runs]) =>
+    Effect.gen(function* () {
+      let ran = false;
+      const host = {
+        tools: () => [
+          { mod: "beds", name: "water", description: "Waters a bed", inputSchema: {} } as const,
+        ],
+        dispatch: async () => {
+          ran = true;
+          return { answer: { value: "Watered." }, by: [] };
+        },
+      } as unknown as ModHost.ModHost["Service"];
+      const result = yield* callModTool(host, "mod_beds_water", {});
+      expect(result.isError ?? false).toBe(!runs);
+      expect(ran).toBe(runs);
+    }).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope)),
+  );
+});

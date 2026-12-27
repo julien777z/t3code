@@ -1725,6 +1725,98 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "mods-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked mods ${{ count }} time`,
+                other: part`Checked mods ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check mods ${{ count }} time`,
+                other: part`Tried to check mods ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "mod-set": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Proposed ${{ count }} mod`,
+                other: part`Proposed ${{ count }} mods`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to propose ${{ count }} mod`,
+                other: part`Tried to propose ${{ count }} mods`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "mod-change": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Proposed ${{ count }} mod change`,
+                other: part`Proposed ${{ count }} mod changes`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to propose ${{ count }} mod change`,
+                other: part`Tried to propose ${{ count }} mod changes`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "ui-audit": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Audited the interface ${{ count }} time`,
+                other: part`Audited the interface ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to audit the interface ${{ count }} time`,
+                other: part`Tried to audit the interface ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "mcp-server-list": {
       const count = selected.length;
       label = done

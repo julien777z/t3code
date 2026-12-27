@@ -1808,6 +1808,19 @@ export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction
 export const OrchestrationV2MessageMediaSizes = Schema.Record(Schema.String, AssetImageDimensions);
 export type OrchestrationV2MessageMediaSizes = typeof OrchestrationV2MessageMediaSizes.Type;
 
+const OrchestrationV2ModOutcome = Schema.Struct({
+  /** The names of the mods that changed or refused it. */
+  by: Schema.Array(Schema.String),
+  /** What was sent instead of the message's text. */
+  text: Schema.optional(Schema.String),
+  /** What was sent after it. */
+  context: Schema.optional(Schema.String),
+  /** Why it was not sent. */
+  refused: Schema.optional(Schema.String),
+  /** What a mod's command answered. No provider got the message. */
+  answered: Schema.optional(Schema.String),
+});
+
 export const OrchestrationV2ConversationMessage = Schema.Struct({
   notification: Schema.optional(OrchestrationV2Notification),
   ...OrchestrationV2CreationFields,
@@ -1843,6 +1856,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   ),
   /** The fresh scheduled session whose question this message answers, which it continues. */
   askingProviderThreadId: Schema.optional(ProviderThreadId),
+  /** What mods did to it before the provider got it. `text` stays as it was written. */
+  modOutcome: Schema.optional(OrchestrationV2ModOutcome),
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
 
@@ -2306,6 +2321,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       freshContext: OrchestrationV2Run.fields.freshContext,
       inputIntent: OrchestrationV2UserMessageInputIntent,
       text: Schema.String,
+      modOutcome: OrchestrationV2ConversationMessage.fields.modOutcome,
       /** Same as the text of message `messageId`. */
       textOmitted: DedupedBodyMarker,
       context: Schema.optional(OrchestrationMessageContext),

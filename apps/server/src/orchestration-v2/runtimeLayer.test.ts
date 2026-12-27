@@ -111,6 +111,8 @@ import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ModHost from "../modHost/ModHost.ts";
+import { idleModHost } from "../modHost/ModHost.testkit.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
@@ -4647,13 +4649,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const dispatcher = yield* queueTestThread(dispatcherId);
       const witness = yield* queueTestThread(ThreadId.make("runtime-layer-held-queue-witness"));
       yield* dispatcher.send("setup", "agent", true);
-      yield* dispatcher.send("issue", "agent", false);
+      yield* dispatcher.send("/compact", "agent", false);
       yield* dispatcher.end("setup", "failed", "", {
         workspacePreparation: { type: "worktree", baseRef: "main" },
         startedAt: null,
       });
-      yield* dispatcher.awaitHeld("issue");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      yield* dispatcher.awaitHeld("/compact");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       yield* dispatcher.send("tick", "agent", true);
       assert.equal((yield* dispatcher.runFor("tick")).status, "starting");
       yield* witness.send("active", "agent", true);
@@ -4676,7 +4678,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       // means the tick's completion was handled too.
       yield* witness.end("active", "completed");
       assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
       const resume = yield* orchestrator
         .dispatch({
           type: "queue.resume",
@@ -4685,7 +4687,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         })
         .pipe(Effect.flip);
       assert.include(String(resume.cause), "Retry worktree setup");
-      assert.isTrue((yield* dispatcher.runFor("issue")).queueHeld);
+      const sendNow = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make(`${dispatcherId}:send-now`),
+          threadId: dispatcherId,
+          queuedRunId: (yield* dispatcher.runFor("/compact")).id,
+          targetRunId: (yield* dispatcher.runFor("tick")).id,
+        })
+        .pipe(Effect.flip);
+      assert.include(String(sendNow.cause), "Retry worktree setup");
+      assert.isTrue((yield* dispatcher.runFor("/compact")).queueHeld);
     }),
   );
 
@@ -7156,6 +7168,96 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }),
+    );
+  },
+);
+
+it.live.each([
+  ["new", false],
+  // It never reached a provider, so the mods decide on it when it is resumed.
+  ["resumed", true],
+] as const)(
+  "settles a message while mods decide on a %s one in the same checkout",
+  ([, resumes]) => {
+    const asked: Array<string> = [];
+    const layerMods = Layer.succeed(
+      ModHost.ModHost,
+      ModHost.ModHost.of({
+        ...idleModHost,
+        listens: () => true,
+        hears: () => true,
+        dispatch: ({ e }) => {
+          asked.push(String(e["text"]));
+          return e["text"] === "second"
+            ? Promise.resolve({ answer: { deny: "Not now." }, by: ["Guard"] })
+            : new Promise(() => {});
+        },
+      }),
+    );
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const idOf = (name: string) => ThreadId.make(`runtime-mod-waits-${resumes}-${name}`);
+      const send = Effect.fnUntraced(function* (name: string, manualContinuationOfRunId?: RunId) {
+        const threadId = idOf(name);
+        const key = `${threadId}:${manualContinuationOfRunId === undefined ? "message" : "resume"}`;
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(key),
+          threadId,
+          messageId: MessageId.make(key),
+          text: manualContinuationOfRunId === undefined ? name : "",
+          attachments: [],
+          ...(manualContinuationOfRunId === undefined ? {} : { manualContinuationOfRunId }),
+          dispatchMode: { type: "start_immediately" },
+        });
+      });
+      for (const name of ["first", "second"]) {
+        const threadId = idOf(name);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-mod-waits-project"),
+          title: name,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+      }
+      yield* send("first");
+      if (resumes) {
+        const { runs } = yield* orchestrator.getThreadProjection(idOf("first"));
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("runtime-mod-waits-stop"),
+          threadId: idOf("first"),
+          runId: runs[0]!.id,
+        });
+        yield* send("first", runs[0]!.id);
+      }
+      yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Effect.sync(() => asked.includes("first")).pipe(
+        Effect.filterOrFail((isAsked) => isAsked),
+        Effect.eventually,
+      );
+      yield* send("second");
+      yield* worker.drain().pipe(Effect.forkScoped);
+      // A start that held the checkout while its mods decide would keep this one from ending.
+      yield* orchestrator.getThreadProjection(idOf("second")).pipe(
+        Effect.filterOrFail(({ runs }) => runs[0]?.status !== "starting"),
+        Effect.eventually,
+      );
+      assert.deepEqual(asked, ["first", "second"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.fresh(layerTest).pipe(Layer.provideMerge(layerMods))),
     );
   },
 );

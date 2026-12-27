@@ -151,6 +151,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverReportClientError]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.homeWidgetsSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.uiModsReview]: AuthOrchestrationReadScope,
+  [WS_METHODS.uiModsSubscribeState]: AuthOrchestrationReadScope,
+  [WS_METHODS.uiModsDraw]: AuthOrchestrationReadScope,
+  // Hooks may act on what they hear, as with a page's call.
+  [WS_METHODS.uiModsTyped]: AuthOrchestrationOperateScope,
+  [WS_METHODS.uiModsSubscribeSignals]: AuthOrchestrationReadScope,
+  [WS_METHODS.uiModsCall]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,

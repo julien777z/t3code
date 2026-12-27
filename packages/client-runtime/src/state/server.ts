@@ -1802,6 +1802,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    uiModStateLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:ui-mod:state",
+      tag: WS_METHODS.uiModsSubscribeState,
+    }),
+    uiModSignalsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:ui-mod:signals",
+      tag: WS_METHODS.uiModsSubscribeSignals,
+    }),
     homeWidgetsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:home-widgets:live",
       tag: WS_METHODS.homeWidgetsSubscribe,
@@ -2210,6 +2218,40 @@ export function createServerEnvironmentAtoms<R, E>(
     applyHomeWidgetEdits: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:apply-edits",
       tag: WS_METHODS.homeWidgetsApplyEdits,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    setUiModEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:set-enabled",
+      tag: WS_METHODS.uiModsSetEnabled,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    reviewUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:review",
+      tag: WS_METHODS.uiModsReview,
+    }),
+    decideUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:decide",
+      tag: WS_METHODS.uiModsDecide,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    callUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:call",
+      tag: WS_METHODS.uiModsCall,
+    }),
+    drawUiMods: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:draw",
+      tag: WS_METHODS.uiModsDraw,
+    }),
+    typedForUiMods: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:typed",
+      tag: WS_METHODS.uiModsTyped,
+    }),
+    deleteUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:delete",
+      tag: WS_METHODS.uiModsDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

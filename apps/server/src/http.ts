@@ -19,6 +19,7 @@ import {
   HTML_RENDER_SELECTION_PARAM,
   HTML_RENDER_SELECTION_SCRIPT,
 } from "@t3tools/shared/htmlRender";
+import { uiModPageDocument } from "@t3tools/shared/uiMods";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import {
@@ -97,6 +98,21 @@ const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inlin
 // Agent HTML can open without a click, so disallow blocking modals.
 const HTML_CONTENT_SECURITY_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-downloads";
+
+// A mod's page stays open beside every thread, so it gets no files, forms or requests of its own.
+// The policy does not stop a page navigating itself or using WebRTC from a nested frame.
+const UI_MOD_PAGE_CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  "img-src data: blob:",
+  "font-src data:",
+  "media-src data: blob:",
+  "sandbox allow-scripts",
+].join("; ");
 
 const XML_DOCUMENT_MIME_TYPE_PATTERN = /(?:\/xml(?:$|-)|\+xml$)/i;
 // Proxies may strip disposition; force document-capable downloads to octet-stream.
@@ -894,6 +910,18 @@ export const layerAssetRoute = HttpRouter.add(
         headers,
         request.method === "HEAD" ? "HEAD" : "GET",
         asset.mimeType,
+      );
+    }
+    if (asset.kind === "ui-mod-page") {
+      return bytesOrHeadResponse(
+        new TextEncoder().encode(uiModPageDocument(asset.html)),
+        {
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": UI_MOD_PAGE_CONTENT_SECURITY_POLICY,
+        },
+        request.method === "HEAD" ? "HEAD" : "GET",
+        "text/html; charset=utf-8",
       );
     }
     if (asset.kind === "source-control-media") {

@@ -12,6 +12,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
 } from "@t3tools/contracts/server";
+import type { UiModSubscription } from "@t3tools/contracts/uiMod";
 import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
 import {
@@ -316,6 +317,7 @@ export interface RpcSessionOptions {
   readonly keybindingsOverridesOnly?: boolean;
   readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
+  readonly uiMods?: UiModSubscription;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -365,6 +367,7 @@ type EnvironmentThemesUpdatedEvent = Extract<
   ServerConfigStreamEvent,
   { readonly type: "environmentThemesUpdated" }
 >;
+type UiModsUpdatedEvent = Extract<ServerConfigStreamEvent, { readonly type: "uiModsUpdated" }>;
 type UsageLimitSourcesUpdatedEvent = Extract<
   ServerConfigStreamEvent,
   { readonly type: "usageLimitSourcesUpdated" }
@@ -378,6 +381,7 @@ interface ServerConfigReplayState {
   readonly projection: ServerConfigProjection;
   readonly revision: number;
   readonly themesEvent: EnvironmentThemesUpdatedEvent | undefined;
+  readonly modsEvent: UiModsUpdatedEvent | undefined;
   readonly sourcesEvent: UsageLimitSourcesUpdatedEvent | undefined;
   readonly pressureEvent: HostPressureUpdatedEvent | undefined;
 }
@@ -399,6 +403,7 @@ function serverConfigReplayEvents(
   return [
     snapshot,
     ...(state.themesEvent === undefined ? [] : [state.themesEvent]),
+    ...(state.modsEvent === undefined ? [] : [state.modsEvent]),
     ...(state.sourcesEvent === undefined ? [] : [state.sourcesEvent]),
     ...(state.pressureEvent === undefined ? [] : [state.pressureEvent]),
   ];
@@ -466,6 +471,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
       ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
       ...(environmentThemes ? { environmentThemes: true } : {}),
+      ...(options.uiMods === undefined ? {} : { uiMods: options.uiMods }),
       ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(options.hostPressure === true ? { hostPressure: true } : {}),
       ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
@@ -915,6 +921,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               }),
               themesEvent:
                 event.type === "environmentThemesUpdated" ? event : previous?.themesEvent,
+              modsEvent: event.type === "uiModsUpdated" ? event : previous?.modsEvent,
               sourcesEvent:
                 event.type === "usageLimitSourcesUpdated"
                   ? event

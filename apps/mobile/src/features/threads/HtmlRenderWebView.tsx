@@ -69,6 +69,10 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   );
 }
 
+function postHostMessage(view: WebView<object> | null, message: string | null) {
+  if (message !== null) view?.injectJavaScript(`window.postMessage(${message}, "*"); true;`);
+}
+
 const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
@@ -119,6 +123,10 @@ export function HtmlRenderWebView(props: {
   readonly nested: boolean;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
+  /** Posted to the page once it loads, and again whenever it changes. */
+  readonly hostMessage?: object | null | undefined;
+  /** Every message this view does not handle itself. */
+  readonly onPageMessage?: ((message: unknown) => void) | undefined;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -143,6 +151,11 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+  const hostMessage = props.hostMessage ? JSON.stringify(props.hostMessage) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts host changes into the already loaded WebView
+  useEffect(() => {
+    if (shownTheme.current !== null) postHostMessage(webView.current, hostMessage);
+  }, [hostMessage]);
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -206,6 +219,7 @@ export function HtmlRenderWebView(props: {
           setLoaded(true);
           shownTheme.current = theme;
           if (theme !== initialTheme) postTheme(webView.current, theme);
+          postHostMessage(webView.current, hostMessage);
         }}
         onError={props.onLoadError}
         onHttpError={props.onLoadError}
@@ -218,6 +232,7 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
+          props.onPageMessage?.(message);
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);

@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
+import { messageAsSent } from "../modHost/modOutcome.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isProviderCommand } from "./runOutput.ts";
 
@@ -50,6 +51,7 @@ const canJoinPrompt = (message: OrchestrationV2ConversationMessage) =>
 export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaitingSteers")(
   function* (input: {
     readonly run: OrchestrationV2Run;
+    readonly keepsOwnTurn: (message: OrchestrationV2ConversationMessage) => boolean;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -80,6 +82,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
+        input.keepsOwnTurn(message) ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(
@@ -139,16 +142,17 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             turnItemStatuses: ["pending"],
             turnItemRunIds: [attempt.runId],
           })).turnItems
-            .flatMap((item) =>
-              item.type === "user_message" &&
-              item.providerThreadId === attempt.providerThreadId &&
-              item.messageId !== providerMessage.id &&
-              !item.textOmitted &&
-              !isSlashCommandMessage({ role: "user", text: item.text }) &&
-              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+            .flatMap((stored) => {
+              const item = stored.type === "user_message" ? messageAsSent(stored) : null;
+              return item !== null &&
+                item.providerThreadId === attempt.providerThreadId &&
+                item.messageId !== providerMessage.id &&
+                !item.textOmitted &&
+                !isSlashCommandMessage({ role: "user", text: item.text }) &&
+                (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
                 ? [withMessageReferences(item, input.session, false)]
-                : [],
-            )
+                : [];
+            })
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];

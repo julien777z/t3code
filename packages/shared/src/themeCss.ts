@@ -169,6 +169,7 @@ export const THEME_GUIDE = [
   "Stable selectors (other class names change between releases, so do not use them):",
   ...THEME_CSS_HOOKS.map((hook) => `- ${hook.selector}: ${hook.styles}`),
   "",
-  "You cannot see the result. Make small changes, then ask the user how it looks.",
+  "Make small changes and check each with `t3_ui_audit`. It pictures the web app and lists text that is hard to read.",
+  "For a panel, a strip above the message box, or a tweak that should outlast the theme, use a mod instead: `t3_mods_read`.",
   "To undo, set `t3-code`, the stock T3 Code theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.",
 ].join("\n");

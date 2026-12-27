@@ -5,6 +5,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { ProviderContinuationRequests } from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
@@ -719,6 +720,75 @@ describe("CopilotAdapter", () => {
             );
           }),
         ),
+    );
+
+    it.effect("runs tool calls through the user's mods, and refuses when they fail", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const ended: Array<unknown> = [];
+          const { copilot, harness, thread } = yield* open({}).pipe(
+            Effect.updateService(ProviderHost.ProviderHost, (host) => ({
+              ...host,
+              modToolCalls: (_threadId, onChanged) => ({
+                before: async ({ id, input }) => {
+                  if (input["command"] === "break") throw new Error("gone");
+                  if (input["command"] === "weed") return { deny: "No weeds." };
+                  onChanged({ id, notice: "Gardener changed this bash call" });
+                  return { input: { ...input, command: "water bed two" } };
+                },
+                after: async () => ({ result: "dry", context: "Done." }),
+                holds: () => true,
+                end: (whose) => ended.push(whose),
+              }),
+            })),
+          );
+          yield* thread.turn("Hello");
+          const { onPreToolUse, onPostToolUse } = copilot.session.options.hooks!.handlers!;
+          const call = (toolCallId: string, toolArgs: unknown) =>
+            Effect.promise(async () =>
+              onPreToolUse!({ toolCallId, toolName: "bash", toolArgs } as never, {
+                sessionId: "session",
+              }),
+            );
+          assert.deepEqual(yield* call("call-1", { command: "weed" }), {
+            permissionDecision: "deny",
+            permissionDecisionReason: "No weeds.",
+          });
+          assert.deepInclude(yield* call("call-1", { command: "break" }), {
+            permissionDecision: "deny",
+          });
+          // No decision, so the thread's mode still asks.
+          assert.deepEqual(yield* call("call-1", { command: "water bed one", timeout: 5 }), {
+            modifiedArgs: { command: "water bed two", timeout: 5 },
+          });
+          const toolResult = {
+            textResultForLlm: "wet",
+            binaryResultsForLlm: [{ data: "d2V0" }],
+            resultType: "success",
+          };
+          assert.deepEqual(
+            yield* Effect.promise(async () =>
+              onPostToolUse!(
+                { toolCallId: "call-1", toolName: "bash", toolArgs: {}, toolResult } as never,
+                { sessionId: "session" },
+              ),
+            ),
+            {
+              additionalContext: "Done.",
+              modifiedResult: { textResultForLlm: "dry", resultType: "success" },
+            },
+          );
+          copilot.session.emit("tool.execution_complete", { toolCallId: "call-1", success: true });
+          yield* thread.turn("Again");
+          assert.deepInclude(ended, { id: "call-1" });
+          yield* harness.awaitEventOf(
+            "turn_item.updated",
+            ({ turnItem }) =>
+              turnItem.type === "system_notice" &&
+              turnItem.message === "Gardener changed this bash call",
+          );
+        }),
+      ),
     );
 
     it.effect.each([

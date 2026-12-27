@@ -87,12 +87,16 @@ function htmlRenderResource(attachmentId: string, title: string) {
  * An agent's HTML render: only its own document may load in the top frame, and links it opens go
  * to Safari. Theme changes reach the loaded page as host-context messages.
  */
-function HtmlRenderFrame(props: {
+export function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
+  /** Posted to the page once it loads, and again whenever it changes. */
+  readonly hostMessage?: object | null;
+  /** Every message this view does not handle itself. */
+  readonly onPageMessage?: (message: unknown) => void;
 }) {
   const m = useMessages();
   const colors = useTheme();
@@ -114,6 +118,12 @@ function HtmlRenderFrame(props: {
     shownTheme.current = theme;
     post.current?.(htmlRenderThemeMessage(theme));
   }, [theme]);
+  // Compared as text, so a page hears only about changes it can see.
+  const hostMessage = props.hostMessage ? JSON.stringify(props.hostMessage) : null;
+  useEffect(() => {
+    if (shownTheme.current !== null && hostMessage !== null)
+      post.current?.(JSON.parse(hostMessage));
+  }, [hostMessage]);
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -155,11 +165,13 @@ function HtmlRenderFrame(props: {
           props.onLoad();
           shownTheme.current = theme;
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
+          if (hostMessage !== null) post.current?.(JSON.parse(hostMessage));
         }}
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
           const message = parseMessage(data);
+          props.onPageMessage?.(message);
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
           if (selection && props.nested && container.current) {
@@ -226,7 +238,7 @@ function HtmlRenderFrame(props: {
 }
 
 /** A page's URL while it can be shown. A failed load is tried once more by itself. */
-function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
+export function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
   const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
@@ -283,7 +295,7 @@ function NewSessionListener(props: {
   return null;
 }
 
-function PageUnavailable(props: { readonly onReload: () => void }) {
+export function PageUnavailable(props: { readonly onReload: () => void }) {
   const theme = useTheme();
   const m = useMessages();
   return (

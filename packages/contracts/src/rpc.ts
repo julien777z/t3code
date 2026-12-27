@@ -508,6 +508,24 @@ import {
   HomeWidgetListResult,
 } from "./homeWidget.ts";
 import {
+  UiModCallInput,
+  UiModCallResult,
+  UiModDecideInput,
+  UiModDeleteInput,
+  UiModDrawInput,
+  UiModDrawResult,
+  UiModTypedInput,
+  UiModTypedResult,
+  UiModSignal,
+  UiModError,
+  UiModReview,
+  UiModReviewInput,
+  UiModSetEnabledInput,
+  UiModState,
+  UiModStateInput,
+  UiModSubscription,
+} from "./uiMod.ts";
+import {
   SecretRequestAnswerInput,
   SecretRequestError,
   SecretStorePastedInput,
@@ -727,6 +745,15 @@ export const WS_METHODS = {
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
+  uiModsSetEnabled: "uiMods.setEnabled",
+  uiModsDelete: "uiMods.delete",
+  uiModsReview: "uiMods.review",
+  uiModsDecide: "uiMods.decide",
+  uiModsCall: "uiMods.call",
+  uiModsSubscribeState: "uiMods.subscribeState",
+  uiModsDraw: "uiMods.draw",
+  uiModsTyped: "uiMods.typed",
+  uiModsSubscribeSignals: "uiMods.subscribeSignals",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2585,6 +2612,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
     /** Opt-in protects older clients that reject unknown theme event types. */
     environmentThemes: Schema.optional(Schema.Boolean),
+    /** Opt-in for the same reason. Clients that cannot apply CSS ask for mods without it. */
+    uiMods: Schema.optional(UiModSubscription),
     usageLimitSources: Schema.optional(Schema.Boolean),
     hostPressure: Schema.optional(Schema.Boolean),
     /** Advertise client handling before the server offers /usage-limits, or older clients send it as a prompt. */
@@ -2744,6 +2773,59 @@ const WsHomeWidgetsApplyEditsRpc = Rpc.make(WS_METHODS.homeWidgetsApplyEdits, {
   payload: HomeWidgetApplyEditsInput,
   success: HomeWidgetApplyEditsResult,
   error: Schema.Union([HomeWidgetError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsSetEnabledRpc = Rpc.make(WS_METHODS.uiModsSetEnabled, {
+  payload: UiModSetEnabledInput,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsDeleteRpc = Rpc.make(WS_METHODS.uiModsDelete, {
+  payload: UiModDeleteInput,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsReviewRpc = Rpc.make(WS_METHODS.uiModsReview, {
+  payload: UiModReviewInput,
+  success: UiModReview,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsCallRpc = Rpc.make(WS_METHODS.uiModsCall, {
+  payload: UiModCallInput,
+  success: UiModCallResult,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsSubscribeStateRpc = Rpc.make(WS_METHODS.uiModsSubscribeState, {
+  payload: UiModStateInput,
+  success: UiModState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsUiModsDrawRpc = Rpc.make(WS_METHODS.uiModsDraw, {
+  payload: UiModDrawInput,
+  success: UiModDrawResult,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsTypedRpc = Rpc.make(WS_METHODS.uiModsTyped, {
+  payload: UiModTypedInput,
+  success: UiModTypedResult,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsSubscribeSignalsRpc = Rpc.make(WS_METHODS.uiModsSubscribeSignals, {
+  payload: Schema.Struct({}),
+  success: UiModSignal,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsUiModsDecideRpc = Rpc.make(WS_METHODS.uiModsDecide, {
+  payload: UiModDecideInput,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
 });
 
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
@@ -2919,6 +3001,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,
   WsHomeWidgetsApplyEditsRpc,
+  WsUiModsSetEnabledRpc,
+  WsUiModsDeleteRpc,
+  WsUiModsReviewRpc,
+  WsUiModsDecideRpc,
+  WsUiModsCallRpc,
+  WsUiModsSubscribeStateRpc,
+  WsUiModsDrawRpc,
+  WsUiModsTypedRpc,
+  WsUiModsSubscribeSignalsRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

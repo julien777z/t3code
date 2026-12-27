@@ -51,6 +51,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -67,6 +68,9 @@ import {
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { codexHookAnswer } from "../../modHost/codexModHook.ts";
+import * as ModHost from "../../modHost/ModHost.ts";
+import { idleModHost } from "../../modHost/ModHost.testkit.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -705,6 +709,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    readonly modHooks?: "unknown" | "unsupported";
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -735,9 +740,15 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     clientFactory: {
       open: () =>
         Effect.succeed(
-          options.windowsShellThreads === undefined
+          options.windowsShellThreads === undefined && options.modHooks === undefined
             ? fake.client
-            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
+            : {
+                ...fake.client,
+                ...(options.windowsShellThreads === undefined
+                  ? {}
+                  : { windowsShellThreads: options.windowsShellThreads }),
+                ...(options.modHooks === undefined ? {} : { modHooks: options.modHooks }),
+              },
         ),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
@@ -2619,6 +2630,103 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #66532
+  it.effect("stops holding an MCP startup failure once its thread is no longer loaded", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const sessionScope = yield* Scope.make();
+      let rejectResume = false;
+      const startupStatus = (threadId: string, status: "failed" | "ready") => ({
+        threadId,
+        name: "docs",
+        status,
+        error: status === "failed" ? "MCP client for `docs` failed to start" : null,
+        failureReason: null,
+      });
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "mcp-startup-unload",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
+            if (method === "thread/archive") return Effect.succeed({});
+            if (method === "thread/resume" && rejectResume) {
+              return ctrl
+                .emitNotification(
+                  "mcpServer/startupStatus/updated",
+                  startupStatus((params as { readonly threadId: string }).threadId, "failed"),
+                )
+                .pipe(
+                  Effect.andThen(
+                    Effect.fail(codexRpcError(method, -32603, "required MCP server failed")),
+                  ),
+                );
+            }
+            return fallback();
+          },
+        },
+      }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+      const sibling = yield* harness.ensureThread({
+        threadId: ThreadId.make("thread-mcp-startup-unload-sibling"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const native = nativeThreadId();
+      const siblingNative = sibling.currentProviderThread().nativeThreadRef!.nativeId!;
+      for (const threadId of [thread.threadId, sibling.threadId]) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId,
+          providerSessionId: `provider-session-${threadId}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        });
+      }
+      const report = (threadId: string, status: "failed" | "ready") =>
+        controller.emitNotification(
+          "mcpServer/startupStatus/updated",
+          startupStatus(threadId, status),
+        );
+      const failuresAfterSiblingReady = report(siblingNative, "ready").pipe(
+        Effect.andThen(sessions.startupFailures),
+        Effect.map((rows) => rows.map((row) => row.name)),
+      );
+      const unload = (archive: boolean) =>
+        harness.session.unloadThread!({ providerThread: thread.currentProviderThread(), archive });
+
+      yield* report(native, "failed");
+      yield* unload(false);
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* controller.emitNotification("thread/closed", { threadId: native });
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map((row) => row.name),
+        ["docs"],
+      );
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      yield* report(native, "failed");
+      assert.deepEqual(yield* sessions.startupFailures, []);
+
+      yield* thread.resume();
+      yield* report(native, "failed");
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* unload(true);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+
+      rejectResume = true;
+      yield* Effect.flip(thread.resume());
+      assert.lengthOf(yield* sessions.startupFailures, 1);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      rejectResume = false;
+
+      yield* thread.resume();
+      yield* report(native, "failed");
+      yield* Scope.close(sessionScope, Exit.void);
+      yield* sessions.reportStartup(sibling.threadId, CODEX_DEFAULT_INSTANCE_ID, "docs", null);
+      assert.deepEqual(yield* sessions.startupFailures, []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const decisions: Array<[string, unknown]> = [];
@@ -3007,6 +3115,187 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         ],
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  const modHook = (event: string) => ({
+    key: `/<session-flags>/config.toml:${event}:0:0`,
+    eventName: event,
+    handlerType: "mcpTool",
+    server: "t3-mods",
+    tool: "t3_mod_tool_call",
+    source: "sessionFlags",
+    sourcePath: "/<session-flags>/config.toml",
+    currentHash: `sha256:${event}`,
+    displayOrder: 0,
+    enabled: true,
+    isManaged: false,
+    timeoutSec: 90,
+    trustStatus: "untrusted",
+  });
+  const modHooksList = (hooks: ReadonlyArray<unknown>) => ({
+    data: [{ cwd: "/workspace", hooks, warnings: [], errors: [] }],
+  });
+  const giveMcpSession = Effect.fnUntraced(function* (threadId: ThreadId) {
+    yield* (yield* McpProviderSessions.McpProviderSessions).set({
+      environmentId: EnvironmentId.make("environment-codex-mods"),
+      threadId,
+      providerSessionId: `provider-session-${threadId}`,
+      providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer test",
+      browserToolsAvailable: false,
+    });
+  });
+  /** A mod that refuses every tool call. */
+  const provideGuard = Effect.provideService(
+    ModHost.ModHost,
+    ModHost.ModHost.of({
+      ...idleModHost,
+      listens: () => true,
+      hears: () => true,
+      checksTools: () => true,
+      dispatch: async () => ({ answer: { deny: "No weeds." }, by: ["Garden guard"] }),
+    }),
+  );
+
+  it.effect("lets the user's mods check calls, and stops a turn whose check failed", () =>
+    Effect.gen(function* () {
+      const theirs = { ...modHook("stop"), server: "scanner", key: "theirs" };
+      const threadId = ThreadId.make("thread-codex-mods");
+      yield* giveMcpSession(threadId);
+      const answers: Array<unknown> = [];
+      const ask = () =>
+        Effect.promise(() =>
+          codexHookAnswer(threadId, {
+            event: "PreToolUse",
+            id: "call-1",
+            turn: "turn-1",
+            tool: "Bash",
+            input: { command: "weed" },
+          }),
+        );
+      const { controller, harness, thread } = yield* openCodexHarness({
+        scenario: "codex-mods",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "hooks/list"
+              ? Effect.succeed(
+                  modHooksList([modHook("pre_tool_use"), modHook("post_tool_use"), theirs]),
+                )
+              : fallback(),
+          onTurnStart: ({ threadId: native, turnId, controller }) =>
+            Effect.gen(function* () {
+              answers.push(yield* ask());
+              yield* controller.emitNotification("hook/completed", {
+                threadId: native,
+                turnId,
+                run: {
+                  id: "pre-tool-use:0:/<session-flags>/config.toml",
+                  eventName: "preToolUse",
+                  handlerType: "mcpTool",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/<session-flags>/config.toml",
+                  source: "sessionFlags",
+                  displayOrder: 0,
+                  status: "failed",
+                  startedAt: 1_782_622_440,
+                  entries: [
+                    {
+                      kind: "error",
+                      text: "tool call failed for `t3-mods/t3_mod_tool_call`",
+                    },
+                  ],
+                },
+              });
+            }),
+          onTurnInterrupt: ({ threadId: native, turnId, controller }) =>
+            controller.completeTurn({ threadId: native, turnId, status: "interrupted" }),
+        },
+      });
+      const started = controller.requests().find(({ method }) => method === "thread/start")!;
+      const { config } = started.params as { readonly config: Record<string, unknown> };
+      // The user's own hooks are theirs to trust.
+      assert.deepEqual(config["hooks.state"], {
+        [modHook("pre_tool_use").key]: { trusted_hash: "sha256:pre_tool_use" },
+        [modHook("post_tool_use").key]: { trusted_hash: "sha256:post_tool_use" },
+      });
+      assert.deepInclude(config["mcp_servers.t3-mods"] as object, {
+        required: true,
+        omit_tools_from: ["direct", "code_mode", "deferred"],
+      });
+      yield* thread.turn("work");
+      assert.deepNestedInclude(answers[0] as object, {
+        "hookSpecificOutput.permissionDecisionReason": "No weeds.",
+      });
+      const notices = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "system_notice" ? [turnItem.message ?? ""] : [],
+        );
+      assert.isTrue(notices.some((notice) => notice.includes("T3 Code stopped this turn")));
+    }).pipe(Effect.scoped, provideGuard, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { name: "at first", failures: 2, session: true, starts: [false, true] },
+    { name: "always", failures: Infinity, session: true, starts: [false, false] },
+    { name: "never, without T3's own server", failures: 0, session: false, starts: [false] },
+  ])("starts no turn a mod cannot check: hooks/list fails $name", ({ failures, session, starts }) =>
+    Effect.gen(function* () {
+      const scenario = `codex-mods-${failures}-${session}`;
+      if (session) yield* giveMcpSession(ThreadId.make(`thread-${scenario}`));
+      let asked = 0;
+      const { controller, thread } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method !== "hooks/list") return fallback();
+            // Opening the thread asks, and each turn until it has an answer.
+            return asked++ < failures
+              ? Effect.fail(
+                  new CodexError.CodexAppServerRequestError({
+                    code: -32603,
+                    errorMessage: "Busy",
+                  }),
+                )
+              : Effect.succeed(modHooksList([modHook("pre_tool_use")]));
+          },
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "completed" }),
+        },
+      });
+      const turnsStarted = () =>
+        controller.requests().filter(({ method }) => method === "turn/start").length;
+      for (const isStarted of starts) {
+        const before = turnsStarted();
+        yield* Effect.exit(thread.turn("work"));
+        assert.strictEqual(turnsStarted() > before, isStarted);
+      }
+    }).pipe(Effect.scoped, provideGuard, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("starts Codex again when its version is unknown, and goes on when it is too old", () =>
+    Effect.gen(function* () {
+      for (const modHooks of ["unknown", "unsupported"] as const) {
+        const scenario = `codex-mods-${modHooks}`;
+        yield* giveMcpSession(ThreadId.make(`thread-${scenario}`));
+        const { controller, harness, thread } = yield* openCodexHarness({
+          scenario,
+          modHooks,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.completeTurn({ threadId, turnId, status: "completed" }),
+          },
+        });
+        const outcome = yield* Effect.exit(thread.turn("work"));
+        const isStarted = controller.requests().some(({ method }) => method === "turn/start");
+        assert.strictEqual(isStarted, modHooks === "unsupported");
+        assert.strictEqual(Exit.isSuccess(outcome), isStarted);
+        // A session whose events ended is opened anew for the next message.
+        if (!isStarted) yield* Effect.flip(Stream.runDrain(harness.session.events));
+      }
+    }).pipe(Effect.scoped, provideGuard, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #51192 a UserPromptSubmit hook's systemMessage warning never reached the chat
