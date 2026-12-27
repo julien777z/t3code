@@ -10,7 +10,13 @@ const earlier = DateTime.makeUnsafe("2029-12-31T00:00:00.000Z");
 const run = (id: string, status: string, completedAt: DateTime.Utc | null = later) =>
   ({
     type: "run.updated",
-    payload: { id, threadId: "thread-beds", status, completedAt },
+    payload: {
+      id,
+      threadId: "thread-beds",
+      status,
+      startedAt: status === "cancelled" ? null : since,
+      completedAt,
+    },
   }) as unknown as OrchestrationV2DomainEvent;
 const reply = (id: string, fields: object = {}) =>
   ({
@@ -47,6 +53,7 @@ describe("makeModEvents", () => {
   it("stays silent about what is unfinished, or ended before the server started", () => {
     const hear = makeModEvents(since);
     expect(hear(run("one", "queued", null))).toBeUndefined();
+    expect(hear(run("one", "cancelled"))).toBeUndefined();
     expect(hear(run("old", "completed", earlier))).toBeUndefined();
     expect(hear(reply("a", { streaming: true }))).toBeUndefined();
     expect(hear(reply("old", { completedAt: earlier }))).toBeUndefined();

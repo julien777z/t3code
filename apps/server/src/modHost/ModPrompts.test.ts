@@ -1,11 +1,20 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
+import { MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { isUnreadSteer } from "../orchestration-v2/NotificationMailbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { restartSteerPrompt } from "../orchestration-v2/restartSteerPrompt.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
@@ -27,6 +36,36 @@ const message: OrchestrationV2ConversationMessage = {
   creationSource: "web",
   createdAt: at,
   updatedAt: at,
+};
+const modelSelection = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "haiku" };
+const thread: OrchestrationV2AppThread = {
+  createdBy: "user",
+  creationSource: "web",
+  id: message.threadId,
+  projectId: ProjectId.make("project-beds"),
+  title: "Beds",
+  providerInstanceId: modelSelection.instanceId,
+  modelSelection,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  branchPullRequest: null,
+  activeOrderKey: null,
+  activeProviderThreadId: null,
+  lineage: {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: message.threadId,
+  },
+  forkedFrom: null,
+  createdAt: at,
+  updatedAt: at,
+  archivedAt: null,
+  settledOverride: null,
+  settledAt: null,
+  lastVisitedAt: null,
+  deletedAt: null,
 };
 const delivery = { runId: RunId.make("run-beds"), nodeId: null, saysRefusal: true };
 
@@ -142,4 +181,66 @@ it.effect("restarts a turn with its steers as they were sent, without refused on
     assert.include(promptText, "Go on");
     for (const kept of ["ORIGINAL", "REFUSED"]) assert.notInclude(promptText, kept);
   }).pipe(Effect.provide(makePersistenceLayers().layerAll));
+});
+
+it.effect("settles a refused steer, so it does not come back as a turn of its own", () => {
+  const layerHost = Layer.succeed(ModHost.ModHost, {
+    listens: () => true,
+    statuses: () => new Map(),
+    call: () => Effect.die("unused"),
+    streamState: () => Stream.empty,
+    problemOf: () => undefined,
+    provide: () => {},
+    statusChanges: Stream.empty,
+    dispatch: async () => ({ answer: { deny: "Not now." }, by: ["Guard"] }),
+  });
+  return Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const { threadId } = message;
+    const itemId = idAllocator.derive.userTurnItem({ messageId: message.id });
+    const steer: OrchestrationV2TurnItem = {
+      ...Struct.omit(message, ["role", "streaming", "createdAt", "id"]),
+      id: itemId,
+      type: "user_message",
+      messageId: message.id,
+      inputIntent: "steer",
+      runId: delivery.runId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "pending",
+      title: null,
+      startedAt: at,
+      completedAt: null,
+    };
+    const base = { threadId, occurredAt: at };
+    yield* eventSink.write({
+      events: [
+        {
+          ...base,
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "thread.created",
+          payload: thread,
+        },
+        {
+          ...base,
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "turn-item.updated",
+          runId: delivery.runId,
+          payload: steer,
+        },
+      ],
+    });
+    const before = yield* projections.getTurnItem({ threadId, itemId });
+    assert.isTrue(before !== null && isUnreadSteer(before));
+
+    const { refused } = yield* (yield* makeModPrompts).apply(message, delivery);
+    assert.strictEqual(refused, "Not now.");
+    const after = yield* projections.getTurnItem({ threadId, itemId });
+    assert.isFalse(after !== null && isUnreadSteer(after));
+  }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
 });

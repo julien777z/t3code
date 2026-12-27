@@ -131,7 +131,14 @@ export const makeModPrompts = Effect.gen(function* () {
                 threadId,
                 ...(row.runId === null ? {} : { runId: row.runId }),
                 occurredAt: now,
-                payload: { ...row, modOutcome },
+                payload: {
+                  ...row,
+                  modOutcome,
+                  // A pending steer counts as unread, and would come back as a turn of its own.
+                  ...(saysRefusal && modOutcome.refused !== undefined
+                    ? { status: "completed" as const, completedAt: now, updatedAt: now }
+                    : {}),
+                },
               },
             ]),
         ...(notice === undefined

@@ -57,12 +57,13 @@ export function makeModEvents(since: DateTime.Utc) {
     event: OrchestrationV2DomainEvent,
   ): { readonly event: string; readonly e: ModHost.ModEvent } | undefined => {
     if (event.type === "run.updated") {
-      const { status, id, threadId, completedAt } = event.payload;
+      const { status, id, threadId, startedAt, completedAt } = event.payload;
       const e = { thread: threadId, turn: id };
       if (status === "running") {
         return once(`start:${id}`) ? { event: "turn.start", e } : undefined;
       }
-      return ENDED.has(status) && isNews(completedAt) && once(`end:${id}`)
+      // One cancelled in the queue never was a turn.
+      return ENDED.has(status) && startedAt !== null && isNews(completedAt) && once(`end:${id}`)
         ? { event: "turn.end", e: { ...e, status } }
         : undefined;
     }
@@ -142,7 +143,8 @@ const make = Effect.gen(function* () {
       const count = typeof limit === "number" ? Math.min(limit, MAX_MESSAGES) : 50;
       // The newest only: a mod may ask after every turn, however long the thread is.
       const items = yield* projections.getTurnItemTail(thread.id, {
-        runIds: runs.flatMap((run) => (run.status === "rolled_back" ? [] : [run.id])),
+        // Imported messages belong to no run.
+        runIds: [null, ...runs.flatMap((run) => (run.status === "rolled_back" ? [] : [run.id]))],
         types: ["user_message", "assistant_message"],
         limit: Math.max(1, Math.floor(count)),
       });
@@ -190,37 +192,45 @@ const make = Effect.gen(function* () {
       });
       // The message only says that no user typed it.
       const now = yield* DateTime.now;
-      yield* eventSink.write({
-        events: [
-          {
-            type: "turn-item.updated",
-            id: yield* idAllocator.allocate.event({ threadId: thread.id }),
-            threadId: thread.id,
-            runId: run.id,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: `mod-sent:${id}` }),
-              type: "system_notice",
-              message: `The mod ${name} sent a message to this thread.`,
-              level: "info",
+      yield* eventSink
+        .write({
+          events: [
+            {
+              type: "turn-item.updated",
+              id: yield* idAllocator.allocate.event({ threadId: thread.id }),
               threadId: thread.id,
               runId: run.id,
-              nodeId: run.rootNodeId,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              // The write places it after the run's other items.
-              ordinal: 0,
-              status: "completed",
-              title: null,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.runSignalTurnItem({
+                  runId: run.id,
+                  signal: `mod-sent:${id}`,
+                }),
+                type: "system_notice",
+                message: `The mod ${name} sent a message to this thread.`,
+                level: "info",
+                threadId: thread.id,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                // The write places it after the run's other items.
+                ordinal: 0,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
             },
-          },
-        ],
-      });
+          ],
+        })
+        .pipe(
+          // The message is sent. A mod that heard of a failure would send it again.
+          Effect.ignoreCause({ log: true }),
+        );
     }),
     "turn.abort": Effect.fn("ModThreads.turn_abort")(function* (
       { id: mod }: ModHost.ModCaller,

@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -283,6 +284,10 @@ const make = Effect.gen(function* () {
     running.delete(mod.id);
   };
 
+  // Until the mods are read nobody knows what they guard, so events wait for that.
+  let started = false;
+  const startedUp = Promise.withResolvers<void>();
+
   const reconcile = Effect.fn("ModHost.reconcile")(function* (list: ReadonlyArray<StoredUiMod>) {
     const wanted = new Map(
       list.flatMap(({ id, enabled, approved }) =>
@@ -336,6 +341,8 @@ const make = Effect.gen(function* () {
       running.set(id, mod);
       launch(mod);
     }
+    started = true;
+    startedUp.resolve();
   });
 
   /**
@@ -344,10 +351,6 @@ const make = Effect.gen(function* () {
    */
   const missingGuards = (mod: Running) =>
     mod.process !== null && mod.status.state === "running" ? [] : mod.kept.data.guards;
-
-  // Until the mods are read nobody knows what they guard, so events wait for that.
-  let started = false;
-  const startedUp = Promise.withResolvers<void>();
 
   const listens: ModHost["Service"]["listens"] = (event, e) =>
     !started ||
@@ -360,6 +363,12 @@ const make = Effect.gen(function* () {
 
   const dispatch: ModHost["Service"]["dispatch"] = async ({ event, e, core, signal, only }) => {
     await startedUp.promise;
+    if (!started) {
+      return {
+        answer: { deny: "T3 Code could not read its mods, so it cannot tell what they guard." },
+        by: [],
+      };
+    }
     // A mod that is starting registers in moments, or is given up on after ten seconds.
     await Promise.all([...running.values()].map((mod) => mod.settled.promise));
     // By id, so a mod that was edited keeps its place.
@@ -433,13 +442,10 @@ const make = Effect.gen(function* () {
   // While an update hands over, the old server still runs the same mods and writes their values.
   yield* mods.list.pipe(
     Effect.flatMap(reconcile),
+    Effect.sandbox,
+    Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
     Effect.ignoreCause({ log: true }),
-    Effect.andThen(
-      Effect.sync(() => {
-        started = true;
-        startedUp.resolve();
-      }),
-    ),
+    Effect.andThen(Effect.sync(() => startedUp.resolve())),
     Effect.andThen(Stream.runForEach(mods.streamChanges, reconcile)),
     Effect.ignoreCause({ log: true }),
     forkParked,

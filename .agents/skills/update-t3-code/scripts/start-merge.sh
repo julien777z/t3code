@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts a branch that merges the newest upstream T3 Code into this fork. Stops on conflicts, for
 # the caller to resolve. Run it from anywhere in a clean checkout of the fork.
+# Usage: start-merge.sh [upstream commit], for one before the newest.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -13,9 +14,13 @@ git fetch --quiet origin main
 git fetch --quiet upstream main
 
 last="$(git show "origin/main:$record")"
-next="$(git rev-parse upstream/main)"
+next="$(git rev-parse --verify "${1:-upstream/main}^{commit}")"
+git merge-base --is-ancestor "$next" upstream/main || {
+  echo "$next is not on upstream's main." >&2
+  exit 1
+}
 git merge-base --is-ancestor "$last" "$next" || {
-  echo "Upstream no longer contains $last. Find out why before merging." >&2
+  echo "$next does not contain $last, the last commit merged. Find out why first." >&2
   exit 1
 }
 if [[ "$last" == "$next" ]]; then
@@ -34,7 +39,7 @@ echo "$(git rev-list --count "$last..$next") upstream commits: $last..$next"
 echo "Changed on both sides:"
 comm -12 <(git diff --name-only "$last" HEAD | sort) <(git diff --name-only "$last" "$next" | sort)
 if ! git merge --no-commit --no-ff "$next"; then
-  git rev-parse --quiet --verify MERGE_HEAD >/dev/null || { echo "The merge did not start." >&2; exit 1; }
+  git rev-parse --quiet --verify MERGE_HEAD >/dev/null || { echo "The merge did not start. Delete the branch $(git branch --show-current) before trying again." >&2; exit 1; }
   echo "Resolve the conflicts above."
 fi
 echo "$next" >"$record"

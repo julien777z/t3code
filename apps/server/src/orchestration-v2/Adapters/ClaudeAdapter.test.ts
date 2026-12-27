@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow fixtures use files and the fake Claude CLI uses Node streams
 import * as NodeEvents from "node:events";
+import * as ModHost from "../../modHost/ModHost.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
@@ -23,7 +24,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, expect } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
@@ -9124,6 +9125,60 @@ describe("ClaudeAdapter rollback", () => {
       });
       assert.equal(rolledBack.providerThread.nativeConversationHeadRef?.nativeId, toolResultUuid);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["interrupted", "closed"] as const)(
+    "tells a mod that a tool it waits for did not run once the turn is %s",
+    (how) => {
+      const heard: Array<string | undefined> = [];
+      const layerHost = Layer.succeed(ModHost.ModHost, {
+        listens: () => true,
+        statuses: () => new Map(),
+        call: () => Effect.die("unused"),
+        streamState: () => Stream.empty,
+        problemOf: () => undefined,
+        provide: () => {},
+        statusChanges: Stream.empty,
+        dispatch: async ({ e, core }) => {
+          const answer = await core(e, []);
+          heard.push(answer.deny);
+          return { answer, by: [] };
+        },
+      });
+      return Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        const h = yield* makeClaudeHarness().pipe(Scope.provide(scope));
+        yield* h.startTurn("Water the beds.");
+        const hook = h.claude.openedInputs()[0]!.options.hooks!.PreToolUse![0]!.hooks[0]!;
+        yield* Effect.promise(() =>
+          hook(
+            {
+              hook_event_name: "PreToolUse",
+              tool_name: "Bash",
+              tool_input: { command: "water bed one" },
+              tool_use_id: "toolu_beds",
+              session_id: NATIVE_SESSION,
+              transcript_path: "",
+              cwd: "",
+            },
+            "toolu_beds",
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepEqual(heard, []);
+        if (how === "interrupted") {
+          const active = yield* h.harness.awaitEventOf("provider_turn.updated");
+          yield* h.runtime.interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: active.providerTurn.id,
+          });
+        } else {
+          yield* Scope.close(scope, Exit.void);
+        }
+        yield* Effect.promise(() => expect.poll(() => heard).toEqual(["The tool did not run."]));
+        yield* Scope.close(scope, Exit.void);
+      }).pipe(Effect.provide(Layer.merge(layerAdapterTest, layerHost)));
+    },
   );
 
   // A steer read mid-tool sits between the tool result and the thinking, so only the thinking keeps it.
