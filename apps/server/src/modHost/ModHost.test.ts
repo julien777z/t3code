@@ -272,16 +272,19 @@ describe("ModHost", () => {
     (what) =>
       withHost(
         GUARD,
-        (host, mods) =>
+        (host) =>
           Effect.gen(function* () {
             const refused = yield* submit(host, "Water bed one");
             assert.include(refused.answer.deny, "may guard this and is not running");
             assert.deepEqual(refused.reached, []);
             assert.include(host.problemOf("guard")?.summary, "cannot be read");
             yield* setReadable(what, true);
-            yield* mods.delete("guard");
-            yield* Effect.promise(() => expect.poll(() => host.problemOf("guard")).toBe(undefined));
+            // Nothing else changes: the server finds out by itself.
+            yield* Effect.promise(() =>
+              expect.poll(() => host.problemOf("guard"), { timeout: 15_000 }).toBe(undefined),
+            );
             assert.deepEqual((yield* submit(host, "Water bed one")).reached, ["Water bed one"]);
+            assert.strictEqual((yield* submit(host, "Plant weeds")).answer.deny, "No weeds.");
           }),
         // Its data holds the guards of the last run.
         Effect.gen(function* () {

@@ -123,7 +123,7 @@ export function clientUiMod(mod: StoredUiMod, withCss: boolean, problem?: string
   };
 }
 
-/** A file's text, null when there is no such file, or text nothing decodes when it cannot be read. */
+/** A file's text, or null when there is no such file. Empty, which nothing decodes, if unreadable. */
 const readFile = (filePath: string, maxBytes: number): string | null => {
   let missing = false;
   const text = readThemeFileGuarded(filePath, maxBytes, () => {
@@ -536,6 +536,13 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
           },
           { discard: true },
         );
+        const skipped = mods.filter(({ unreadable }) => unreadable).map(({ id }) => id);
+        if (skipped.length > 0) {
+          return yield* uiModFailure(
+            "all",
+            `Not changed, as their files cannot be read: ${skipped.join(", ")}. Delete them, or fix the files.`,
+          );
+        }
       }),
     );
   });

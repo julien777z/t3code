@@ -102,6 +102,7 @@ const MAX_RESTARTS = 3;
 const MAX_DETAIL_CHARS = 4_000;
 const HEALTHY_AFTER = Duration.minutes(5);
 const EVENT_LIMIT_MS = 60_000;
+const RETRY_BLOCKED = Duration.seconds(3);
 
 /** What one mod keeps on the server: its own values, and the guards it last registered. */
 const ModData = Schema.Struct({
@@ -195,7 +196,12 @@ const make = Effect.gen(function* () {
   /** Mods that do not run as a file of theirs cannot be read. Without `guards`, nobody knows those. */
   const blocked = new Map<
     UiModId,
-    { readonly name: string; readonly reason: string; readonly guards: ModData["guards"] | null }
+    {
+      readonly name: string;
+      readonly reason: string;
+      readonly remedy: string;
+      readonly guards: ModData["guards"] | null;
+    }
   >();
   const kept = new Map<UiModId, Kept>();
   const saveData = (of: Kept): Promise<void> => {
@@ -314,13 +320,23 @@ const make = Effect.gen(function* () {
     for (const { id, unreadable } of list) {
       if (!unreadable) continue;
       const guards = (yield* readData(id))?.guards ?? null;
-      unread.set(id, { name: id, reason: UNREADABLE, guards });
+      unread.set(id, {
+        name: id,
+        reason: UNREADABLE,
+        remedy: "Delete it in Settings > Mods, or fix the file.",
+        guards,
+      });
     }
     for (const [id, { name }] of wanted) {
       if (kept.has(id)) continue;
       const data = yield* readData(id);
       if (data === null) {
-        unread.set(id, { name, reason: `${dataPath(id)} cannot be read.`, guards: null });
+        unread.set(id, {
+          name,
+          reason: `${dataPath(id)} cannot be read.`,
+          remedy: "Turn it off or delete it in Settings > Mods, or fix the file.",
+          guards: null,
+        });
         continue;
       }
       kept.set(id, { id, data, saving: Promise.resolve(), deleted: false });
@@ -342,9 +358,12 @@ const make = Effect.gen(function* () {
       }
     }
     // From here to the end nothing waits, so a mod that is replaced guards without a gap.
+    const changed = [...blocked.keys(), ...unread.keys()].some(
+      (id) => blocked.has(id) !== unread.has(id),
+    );
     blocked.clear();
     for (const [id, block] of unread) blocked.set(id, block);
-    if (blocked.size > 0) void run(PubSub.publish(statusChanges, undefined));
+    if (changed) void run(PubSub.publish(statusChanges, undefined));
     for (const mod of running.values()) {
       if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
     }
@@ -409,7 +428,7 @@ const make = Effect.gen(function* () {
     if (block !== undefined) {
       return {
         answer: {
-          deny: `The mod "${block.name}" may guard this and is not running: ${block.reason} Turn it off or delete it in Settings > Mods, or fix the file.`,
+          deny: `The mod "${block.name}" may guard this and is not running: ${block.reason} ${block.remedy}`,
         },
         by: [block.name],
       };
@@ -496,7 +515,17 @@ const make = Effect.gen(function* () {
     Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
     Effect.ignoreCause({ log: true }),
     Effect.andThen(Effect.sync(() => startedUp.resolve())),
-    Effect.andThen(Stream.runForEach(mods.streamChanges, reconcile)),
+    Effect.andThen(
+      // A blocked mod is tried again, as nothing tells when its file can be read. In one stream
+      // with the changes, so two never overlap.
+      Stream.merge(
+        mods.streamChanges,
+        Stream.tick(RETRY_BLOCKED).pipe(
+          Stream.filter(() => blocked.size > 0),
+          Stream.flatMap(() => Stream.ignore(Stream.fromEffect(mods.list))),
+        ),
+      ).pipe(Stream.runForEach(reconcile)),
+    ),
     Effect.ignoreCause({ log: true }),
     forkParked,
   );
