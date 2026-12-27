@@ -146,6 +146,8 @@ export interface CodexAppServerClientFactoryShape {
   readonly open: (input: CodexAppServerClientOpenInput) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"] & {
       readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+      /** Whether it was started with the hooks that ask T3's mods, or why not. */
+      readonly modHooks?: "added" | "unsupported" | "unknown";
       /** Remembers the running program's file. The inner effect tells whether it is gone since. */
       readonly watchProgram?: Effect.Effect<Effect.Effect<boolean>>;
     },

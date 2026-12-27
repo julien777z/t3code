@@ -39,7 +39,6 @@ import { type CodexSettings, ServerSettingsError } from "@t3tools/contracts/sett
 
 import { codexModelFamily, createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
-import { withCodexModHooks } from "../modHost/codexModHook.ts";
 import {
   codexAppServerArgs,
   codexUsesStrictConfig,
@@ -960,15 +959,11 @@ export const resolveCodexAppServerArgs = Effect.fn("resolveCodexAppServerArgs")(
   readonly launchArgs?: string | undefined;
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
-  /** Lets the user's mods have a say in tool calls, where this Codex can ask them. */
-  readonly modHooks?: boolean | undefined;
 }) {
-  const version =
-    input.modHooks === true || codexUsesStrictConfig(input.launchArgs)
-      ? yield* probeCodexCliVersion(input)
-      : undefined;
-  const args = codexAppServerArgs(input.launchArgs, version);
-  return input.modHooks === true ? (withCodexModHooks(args, version ?? null) ?? args) : args;
+  const version = codexUsesStrictConfig(input.launchArgs)
+    ? yield* probeCodexCliVersion(input)
+    : undefined;
+  return codexAppServerArgs(input.launchArgs, version);
 });
 
 export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(function* (input: {

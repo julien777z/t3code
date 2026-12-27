@@ -54,6 +54,7 @@ export function makeModToolCalls(
       const e = eventOf(threadId, call);
       // Some models count their calls from zero again, so an older one may still have this id.
       parked.get(call.id)?.ran.resolve({ deny: "The tool did not run." });
+      parked.delete(call.id);
       if (!host.listens("tool.call", e)) return {};
       const ran = Promise.withResolvers<ModAnswer>();
       const reached = Promise.withResolvers<{

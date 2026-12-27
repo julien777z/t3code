@@ -1944,7 +1944,11 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
         if (name.length === 0) {
           return Effect.fail(new McpSchema.InvalidParams({ message: "name is required." }));
         }
-        if (name === McpToolExposure.TOOL_CALL || name === McpToolExposure.TOOL_SEARCH) {
+        if (
+          name === McpToolExposure.TOOL_CALL ||
+          name === McpToolExposure.TOOL_SEARCH ||
+          name === MOD_HOOK_TOOL
+        ) {
           return Effect.fail(
             new McpSchema.InvalidParams({ message: `Cannot invoke '${name}' via tool_call.` }),
           );
@@ -2066,8 +2070,11 @@ const layerDeferredListing = McpServer.visibility(
     const exposure = yield* McpToolExposure.McpToolExposure;
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
+      const isHook = headers[MOD_HOOK_HEADER]?.trim() === "1";
+      // An agent that called it could say how another call went, and let go of a result a mod holds.
+      if (target === MOD_HOOK_TOOL) return isHook;
       if (method !== "tools/list") return true;
-      if ((headers[MOD_HOOK_HEADER]?.trim() === "1") !== (target === MOD_HOOK_TOOL)) return false;
+      if (isHook) return false;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (
