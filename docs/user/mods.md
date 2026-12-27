@@ -19,7 +19,21 @@ An agent only proposes. Nothing it writes shows up until you approve it, and tha
 
 Turning a mod off and deleting it are edits as well when an agent asks for them. When you do either yourself in **Settings → Mods**, it applies at once.
 
-A page in a mod runs its own script, kept apart from T3 Code. It sees the thread's title, project, branch and status, and it can put text in your message box, which it never sends. Read the code before you approve a mod you didn't expect. An agent with full access runs as you on that machine, so approval guards against surprises, not against an agent that sets out to get around it.
+Read what you approve, above all when Review says the mod runs code. An agent with full access runs as you on that machine, so approval guards against surprises, not against an agent that sets out to get around it.
+
+## Pages and code
+
+A **page**, in a panel or strip, is kept apart from T3 Code. It sees the thread's title, project, branch and status, and it can put text in your message box, which it never sends.
+
+A mod can also have **code**, which runs on the machine T3 Code runs on. It is not kept apart: it can read and change your files and use the network, as you can. Ask for it when a mod has to react to what happens:
+
+- "Refuse any command that touches the production database."
+- "Add today's date to every message I send."
+- "Show a running total in the panel that I can add to."
+
+Code can change or refuse your messages, and change or refuse Claude's tool calls. When it does, the thread says so, and a changed command still asks for your permission wherever the original would have. It can refuse a command such as `/review`, but not change it.
+
+If a mod's code stops, T3 Code restarts it a few times, then **Settings → Mods** says why it isn't running. A mod written to guard something keeps refusing while it is down, so messages or commands may be refused until it is fixed. Turn the mod off to clear that.
 
 ## Where mods show
 

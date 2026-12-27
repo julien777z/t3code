@@ -29,7 +29,9 @@ export type ModEvent = Readonly<Record<string, unknown>>;
 export type ModAnswer = Readonly<Record<string, unknown>> & { readonly deny?: string | undefined };
 
 export type ModStatus =
-  | { readonly state: "starting" | "running" }
+  | { readonly state: "running" }
+  /** `reason` is why it went down before, until it runs again. */
+  | { readonly state: "starting"; readonly reason?: string }
   | { readonly state: "restarting" | "failed"; readonly reason: string };
 
 export interface ModDispatch {
@@ -179,7 +181,10 @@ const make = Effect.gen(function* () {
   };
 
   const launch = (mod: Running) => {
-    setStatus(mod, { state: "starting" });
+    setStatus(mod, {
+      state: "starting",
+      ...("reason" in mod.status ? { reason: mod.status.reason } : {}),
+    });
     setState(mod, {});
     const { id, name, code } = mod;
     const started = startModProcess(
@@ -250,8 +255,7 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
-    // Read before anything stops. From here to the end nothing waits, so a mod that is replaced
-    // guards without a gap.
+    // Read before anything stops.
     for (const id of wanted.keys()) {
       if (kept.has(id)) continue;
       const data = yield* readData(id);
@@ -273,6 +277,7 @@ const make = Effect.gen(function* () {
         );
       }
     }
+    // From here to the end nothing waits, so a mod that is replaced guards without a gap.
     for (const mod of running.values()) {
       if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
     }

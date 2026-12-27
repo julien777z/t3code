@@ -169,6 +169,12 @@ An agent's edit to a mod ([mods](../user/mods.md)) waits until a person approves
 - Pages and images are served by exact revision, never by mod id alone, so a preview cannot turn into something else.
 - This is consent, not a barrier. A full-access agent runs as the server's user and can write both files, as it can `settings.json`.
 
+A mod's `code` runs in its own Node process ([`modHost/`](../../apps/server/src/modHost)), one per mod that is approved and on. The process is there so that a hang, a crash or an unload stays with one mod. It is not a sandbox: the code runs as the server's user. It starts with a short list of environment variables, without T3 credentials or provider keys, but it can read any file that user can.
+
+- A hook that ends in `.catch` is a guard. While its mod cannot answer (starting, restarting, failed), the server refuses in its place. The last registered guards are kept in `<state>/ui-mod-data/<id>.json` until a new version registers its own, so an approved edit that does not start leaves them in force.
+- What a mod did to a message is stored on the message (`modOutcome`). Everything that hands a user's words to a provider goes through `messageAsSent` or `itemsAsSent`, so removed text and refused attachments do not come back through a retry, a handoff or a fork.
+- A rewritten tool call goes to Claude without a permission decision. With `allow`, Claude would skip the question the thread's mode asks.
+
 Mod pages run in an iframe with `sandbox="allow-scripts"` and a CSP that blocks every load. Two ways out remain in Chromium: a page can navigate its own frame to an address, and WebRTC ignores CSP. Deleting `RTCPeerConnection` does not help, because a nested `srcdoc` frame has a fresh one. A page can therefore send out what it was given, which is why the bridge hands it only the thread's title, project, branch and status, never messages, and why Review shows the code.
 
 ## The environment is the filesystem boundary
