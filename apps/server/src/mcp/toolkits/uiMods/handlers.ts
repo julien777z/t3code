@@ -42,7 +42,7 @@ export const layer = McpToolAccess.toLayer(UiModsToolkit, {
       return {
         mods: mods.map(({ approved, pending, ...mod }) => {
           const version = pending?.version ?? approved;
-          const problem = Option.getOrUndefined(host)?.problemOf(mod.id);
+          const problem = Option.getOrUndefined(host)?.problemOf(mod.id)?.detail;
           return {
             id: mod.id,
             name: version?.name ?? mod.id,

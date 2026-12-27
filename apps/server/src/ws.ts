@@ -2820,7 +2820,7 @@ export const layerServerConfigWsRpc = (options: {
                             UiMods.clientUiMod(
                               mod,
                               input.uiMods === "with-css",
-                              modStatuses.problemOf(mod.id),
+                              modStatuses.problemOf(mod.id)?.summary,
                             ),
                           ),
                         },

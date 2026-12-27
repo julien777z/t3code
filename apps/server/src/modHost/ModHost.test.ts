@@ -213,8 +213,9 @@ describe("ModHost", () => {
           });
           yield* decideUiMod(mods, { id: "guard", revision, decision: "approve" });
           yield* Effect.promise(() =>
-            expect.poll(() => host.problemOf("guard")).toContain("SyntaxError"),
+            expect.poll(() => host.problemOf("guard")?.summary).toMatch(/^SyntaxError: /),
           );
+          assert.notInclude(host.problemOf("guard")?.detail, "base64");
           const { answer, reached } = yield* submit(host, "Water bed one");
           assert.include(answer.deny, "is not running");
           assert.deepEqual(reached, []);

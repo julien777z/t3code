@@ -10,8 +10,12 @@ let identity = {};
 const send = (message) => {
   if (process.connected) process.send(message);
 };
+// The code is loaded from a data: address, which says nothing in a stack and is very long.
 const problem = (error) =>
-  error instanceof Error ? (error.stack ?? error.message) : String(error);
+  (error instanceof Error ? (error.stack ?? error.message) : String(error)).replaceAll(
+    /data:text\/javascript;base64,[A-Za-z0-9+/=]*/g,
+    "code.js",
+  );
 
 /** Asks the server for something and waits. `call` names the hook this happens in. */
 const ask = (message, call) =>

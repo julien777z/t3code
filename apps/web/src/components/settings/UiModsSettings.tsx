@@ -139,7 +139,7 @@ function UiModRow(props: {
                 .join(" · ")
             : null}
           {mod.problem === undefined ? null : (
-            <span role="alert" className="block whitespace-pre-wrap text-destructive-foreground">
+            <span role="alert" className="block break-words text-destructive-foreground">
               <T>
                 Its code is not running: <Var>{mod.problem}</Var>
               </T>

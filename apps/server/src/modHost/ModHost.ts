@@ -45,6 +45,18 @@ export interface ModDispatch {
   readonly only?: UiModId | undefined;
 }
 
+export interface ModProblem {
+  readonly summary: string;
+  readonly detail: string;
+}
+
+/** The line of a stack that says what went wrong. A syntax error's comes after the code. */
+const summaryOf = (detail: string) => {
+  const lines = detail.split("\n").map((line) => line.trim());
+  const said = lines.find((line) => /^\w*Error: /.test(line)) ?? lines.find(Boolean) ?? detail;
+  return said.replace(/^Error: /, "").slice(0, UI_MOD_PROBLEM_MAX_LENGTH);
+};
+
 export interface ModCaller {
   readonly id: UiModId;
   readonly name: string;
@@ -72,8 +84,8 @@ export class ModHost extends Context.Service<
       input: ModDispatch,
     ) => Promise<{ readonly answer: ModAnswer; readonly by: ReadonlyArray<string> }>;
     readonly statuses: () => ReadonlyMap<UiModId, ModStatus>;
-    /** Why a mod that is on does not run. */
-    readonly problemOf: (id: UiModId) => string | undefined;
+    /** Why a mod that is on does not run: in a line for its user, and in full for its author. */
+    readonly problemOf: (id: UiModId) => ModProblem | undefined;
     /** Adds calls that `$` offers, from the parts of the server that can answer them. */
     readonly provide: (requests: ModRequests) => void;
     /** Emits when a mod's code starts, stops or fails. */
@@ -86,6 +98,7 @@ export class ModHost extends Context.Service<
 >()("t3/modHost/ModHost") {}
 
 const MAX_RESTARTS = 3;
+const MAX_DETAIL_CHARS = 4_000;
 const HEALTHY_AFTER = Duration.minutes(5);
 const EVENT_LIMIT_MS = 60_000;
 
@@ -476,7 +489,7 @@ const make = Effect.gen(function* () {
     problemOf: (id) => {
       const status = running.get(id)?.status;
       return status !== undefined && "reason" in status
-        ? status.reason.slice(0, UI_MOD_PROBLEM_MAX_LENGTH)
+        ? { summary: summaryOf(status.reason), detail: status.reason.slice(0, MAX_DETAIL_CHARS) }
         : undefined;
     },
     statusChanges: Stream.fromPubSub(statusChanges),

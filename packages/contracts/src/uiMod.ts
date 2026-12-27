@@ -84,7 +84,7 @@ const pendingFields = {
   at: IsoDateTime,
 };
 
-export const UI_MOD_PROBLEM_MAX_LENGTH = 1_000;
+export const UI_MOD_PROBLEM_MAX_LENGTH = 300;
 
 export const UiMod = Schema.Struct({
   id: UiModId,
