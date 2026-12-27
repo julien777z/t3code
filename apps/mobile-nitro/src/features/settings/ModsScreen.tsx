@@ -37,7 +37,7 @@ export function ModsScreen() {
       <Note>
         {m(
           msg(
-            "Panels, strips and backgrounds that agents add to T3 Code. You approve each edit. Styles show on web only.",
+            "Changes that agents make to T3 Code. You approve each edit. Styles show on web only.",
           ),
         )}
       </Note>
@@ -106,7 +106,11 @@ function EnvironmentMods(props: { readonly target: SettingsTarget }) {
                     ...(version ? uiModParts(version).map((part) => m(PART_LABELS[part])) : []),
                     ...(mod.problem === undefined
                       ? []
-                      : [m(msg`Its code is not running: ${{ problem: mod.problem }}`)]),
+                      : [
+                          version
+                            ? m(msg`Its code is not running: ${{ problem: mod.problem }}`)
+                            : mod.problem,
+                        ]),
                   ].join(" · ")}
                   value={mod.enabled}
                   disabled={!canWrite || mod.approved === null}

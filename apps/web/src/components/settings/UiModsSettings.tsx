@@ -28,7 +28,7 @@ export function UiModsSettings() {
         <SettingsSection
           id="ui-mods"
           title={gt`Mods`}
-          description={gt`Panels, strips, styles and backgrounds that agents add to T3 Code. You approve each edit.`}
+          description={gt`Changes that agents make to T3 Code. You approve each edit.`}
         >
           <SettingsRow
             title={gt`No mods available`}
@@ -62,7 +62,7 @@ function UiModsSection(props: {
     <SettingsSection
       {...(props.id ? { id: props.id } : {})}
       title={props.title}
-      description={gt`Panels, strips, styles and backgrounds that agents add to T3 Code. You approve each edit.`}
+      description={gt`Changes that agents make to T3 Code. You approve each edit.`}
       headerAction={
         props.mods.some((mod) => mod.enabled) ? (
           <Button
@@ -140,9 +140,13 @@ function UiModRow(props: {
             : null}
           {mod.problem === undefined ? null : (
             <span role="alert" className="block break-words text-destructive-foreground">
-              <T>
-                Its code is not running: <Var>{mod.problem}</Var>
-              </T>
+              {version ? (
+                <T>
+                  Its code is not running: <Var>{mod.problem}</Var>
+                </T>
+              ) : (
+                mod.problem
+              )}
             </span>
           )}
         </>

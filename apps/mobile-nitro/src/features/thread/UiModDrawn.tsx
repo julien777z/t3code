@@ -11,13 +11,15 @@ import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useUiModDrawing } from "../../state/uiModDrawings.ts";
-import { useAppearanceTypography } from "../../ui/fonts.ts";
+import { MONO_FONT_ASSETS, useAppearanceTypography } from "../../ui/fonts.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 
 const SIZES = { small: 12, normal: 14, large: 17 } as const;
 const STEP = 4;
+/** Messages reach the screen's edges and pad themselves, so a drawing in their place does too. */
+const MESSAGE_INSET = 16;
 
 const toneColor = (theme: Theme, tone: Extract<UiModDrawing, { type: "text" }>["tone"]) => {
   switch (tone) {
@@ -43,7 +45,9 @@ function Drawing(props: {
 }) {
   const { drawing } = props;
   const theme = useTheme();
-  const { monoFont } = useAppearanceTypography();
+  const typography = useAppearanceTypography();
+  // The system's own fixed-width font has no file, and a text without a font is proportional.
+  const monoFont = typography.monoFont ?? MONO_FONT_ASSETS.meslo;
   switch (drawing.type) {
     case "original":
       return props.original;
@@ -76,7 +80,7 @@ function Drawing(props: {
       return (
         <Text
           fontSize={SIZES[drawing.size ?? "normal"]}
-          fontWeight={drawing.bold ? "semibold" : "regular"}
+          fontWeight={drawing.bold ? "bold" : "regular"}
           color={toneColor(theme, drawing.tone)}
           {...(drawing.mono && monoFont ? { font: monoFont } : {})}
         >
@@ -165,14 +169,21 @@ export function UiModDrawn(props: {
   if (drawing === null) return props.children;
   // T3 Code draws nothing of its own in the header's place.
   const isReplaced = props.row?.place !== "header" && !keepsOriginal(drawing);
+  const isMessage = props.row?.place === "message";
+  const inset = isMessage ? MESSAGE_INSET : 0;
+  const original = isMessage ? (
+    <View layout={{ marginLeft: -inset, marginRight: -inset }}>{props.children}</View>
+  ) : (
+    props.children
+  );
   return (
-    <View>
+    <View layout={{ paddingLeft: inset, paddingRight: inset }}>
       {isReplaced && showsOriginal ? (
-        props.children
+        original
       ) : (
         <Drawing
           drawing={drawing}
-          original={props.children}
+          original={original}
           onPress={({ mod, action, data }) => {
             if (mod === undefined) return;
             void runAtomCommand(appAtomRegistry, serverEnvironment.callUiMod, {

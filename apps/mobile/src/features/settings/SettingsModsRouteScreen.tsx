@@ -9,11 +9,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UiMod } from "@t3tools/contracts/uiMod";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
@@ -37,8 +40,7 @@ export function SettingsModsRouteScreen() {
       >
         <Text className="px-1 text-foreground-muted text-sm">
           <T>
-            Panels, strips and backgrounds that agents add to T3 Code. You approve each edit. Styles
-            show on web only.
+            Changes that agents make to T3 Code. You approve each edit. Styles show on web only.
           </T>
         </Text>
         {sections.length === 0 ? (
@@ -87,6 +89,15 @@ function EnvironmentMods(props: {
     const version = newestUiModVersion(mod);
     return { mod, version, name: version?.name ?? mod.id };
   });
+  const confirmDelete = (id: string, name: string) =>
+    Dialog.alert(gt`Delete "${{ name }}"?`, gt`This cannot be undone.`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt`Delete`,
+        style: "destructive",
+        onPress: () => void run(() => remove({ environmentId, input: { id } })),
+      },
+    ]);
   return (
     <SettingsSection title={props.label}>
       {props.mods.length === 0 ? (
@@ -94,40 +105,64 @@ function EnvironmentMods(props: {
           <T>No mods yet. Ask an agent for one.</T>
         </Text>
       ) : null}
-      {mods.flatMap(({ mod, name, version }) => [
-        ...(mod.pending
-          ? [
-              <ListActionRow
-                key={`review-${mod.id}`}
-                icon="exclamationmark.circle"
-                label={gt`Review ${{ name }}`}
-                description={gt`Needs approval`}
-                onPress={() => navigation.navigate("UiModReview", { environmentId, modId: mod.id })}
-              />,
-            ]
-          : []),
-        ...(mod.approved
-          ? [
-              <SettingsSwitchRow
-                key={mod.id}
-                icon="square.on.square"
-                label={name}
-                subtitle={
-                  mod.problem === undefined
-                    ? uiModParts(version ?? mod.approved)
-                        .map((part) => partLabels[part])
-                        .join(" · ")
-                    : gt`Its code is not running: ${{ problem: mod.problem }}`
-                }
-                value={mod.enabled}
-                disabled={locked}
-                onValueChange={(enabled) =>
-                  void run(() => setEnabled({ environmentId, input: { id: mod.id, enabled } }))
-                }
-              />,
-            ]
-          : []),
-      ])}
+      {mods.map(({ mod, name, version }) => (
+        <View key={mod.id} className="flex-row items-center">
+          <View className="min-w-0 flex-1">
+            <SettingsSwitchRow
+              icon="square.on.square"
+              label={name}
+              subtitle={[
+                ...(mod.pending ? [gt`Needs approval`] : []),
+                ...(version ? uiModParts(version).map((part) => partLabels[part]) : []),
+                ...(mod.problem === undefined
+                  ? []
+                  : [
+                      version
+                        ? gt`Its code is not running: ${{ problem: mod.problem }}`
+                        : mod.problem,
+                    ]),
+              ].join(" · ")}
+              value={mod.enabled}
+              disabled={locked || mod.approved === null}
+              onValueChange={(enabled) =>
+                void run(() => setEnabled({ environmentId, input: { id: mod.id, enabled } }))
+              }
+            />
+          </View>
+          <Menu
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={gt`Actions for ${{ title: name }}`}
+            title={name}
+            actions={[
+              ...(mod.pending ? [{ id: "review", title: gt`Review` }] : []),
+              {
+                id: "delete",
+                title: gt`Delete`,
+                attributes: { destructive: true, disabled: locked },
+              },
+            ]}
+            onPressAction={({ nativeEvent }) => {
+              if (nativeEvent.event === "review") {
+                navigation.navigate("UiModReview", { environmentId, modId: mod.id });
+              } else confirmDelete(mod.id, name);
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Actions for ${{ title: name }}`}
+              className="h-11 w-11 items-center justify-center"
+            >
+              <SymbolView
+                name="ellipsis"
+                size={18}
+                tintColorClassName="accent-icon"
+                type="monochrome"
+              />
+            </Pressable>
+          </Menu>
+        </View>
+      ))}
       {props.mods.some((mod) => mod.enabled) ? (
         <ListActionRow
           icon="xmark"
@@ -136,25 +171,6 @@ function EnvironmentMods(props: {
           onPress={() => void run(() => setEnabled({ environmentId, input: { enabled: false } }))}
         />
       ) : null}
-      {mods.map(({ mod, name }) => (
-        <ListActionRow
-          key={`delete-${mod.id}`}
-          icon="trash"
-          label={gt`Delete ${{ name }}`}
-          tone="danger"
-          disabled={locked}
-          onPress={() =>
-            Dialog.alert(gt`Delete "${{ name }}"?`, gt`This cannot be undone.`, [
-              { text: gt`Cancel`, style: "cancel" },
-              {
-                text: gt`Delete`,
-                style: "destructive",
-                onPress: () => void run(() => remove({ environmentId, input: { id: mod.id } })),
-              },
-            ])
-          }
-        />
-      ))}
     </SettingsSection>
   );
 }
