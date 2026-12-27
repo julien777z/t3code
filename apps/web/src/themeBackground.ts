@@ -1,5 +1,6 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
@@ -26,16 +27,20 @@ function show(nextUrl: string | null): void {
   objectUrl = nextUrl;
 }
 
-async function loadBackground(
+/** Downloads a published background and returns a blob URL the caller must revoke. */
+export async function loadPublishedBackground(
   environmentId: EnvironmentId,
-  themeId: string,
+  resource: Extract<
+    AssetResource,
+    { readonly _tag: "environment-theme-background" | "ui-mod-background" }
+  >,
   signal: AbortSignal,
 ): Promise<string | null> {
   const minted = await executeAtomQuery(
     appAtomRegistry,
     assetEnvironment.createUrl({
       environmentId,
-      input: { resource: { _tag: "environment-theme-background", themeId } },
+      input: { resource },
     }),
     { label: "theme background", reportFailure: false, refresh: true, signal },
   );
@@ -93,7 +98,11 @@ export function applyThemeBackground(themeId: string | undefined): void {
     shownKey = null;
   };
   const load = () => {
-    loadBackground(environmentId, themeId, controller.signal).then((url) => {
+    loadPublishedBackground(
+      environmentId,
+      { _tag: "environment-theme-background", themeId },
+      controller.signal,
+    ).then((url) => {
       if (controller.signal.aborted) {
         if (url !== null) URL.revokeObjectURL(url);
         return;

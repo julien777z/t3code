@@ -164,6 +164,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },
   "thread-rows": { name: "ThreadRows" },
+  mods: { name: "Mods" },
   navigation: { name: "NavigationTabs" },
   "navigation-tabs": { name: "NavigationTabs" },
   language: { name: "Language" },

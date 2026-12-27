@@ -220,6 +220,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
   return {
     settingsPath: derivedPaths.settingsPath,
     themesDir: derivedPaths.environmentThemesDir,
+    uiModsDir: derivedPaths.uiModsDir,
   };
 });
 

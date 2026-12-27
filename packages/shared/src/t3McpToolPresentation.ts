@@ -56,6 +56,10 @@ export type T3McpToolSummaryAction =
   | "environment-unlink"
   | "environment-update"
   | "theme-read"
+  | "mods-read"
+  | "mod-set"
+  | "mod-delete"
+  | "ui-audit"
   | "theme-set"
   | "widget-set"
   | "widget-list"
@@ -452,6 +456,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
+  t3_mods_read: tool(["Read", "Reading", "Read", "mods"], "mods-read"),
+  t3_mod_set: tool(["Set", "Setting", "Set", "a mod"], "mod-set"),
+  t3_mod_delete: tool(["Delete", "Deleting", "Deleted", "a mod"], "mod-delete"),
+  t3_ui_audit: tool(["Audit", "Auditing", "Audited", "the interface"], "ui-audit"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
   t3_widget_list: tool(["List", "Listing", "Listed", "Home Screen widgets"], "widget-list"),
   t3_widget_delete: tool(

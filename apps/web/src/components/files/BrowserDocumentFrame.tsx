@@ -389,6 +389,10 @@ export function HtmlRenderDocument(props: {
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
+  /** The page loaded, so it can receive messages. */
+  readonly onLoaded?: (() => void) | undefined;
+  /** Any other message, sent while the reader is using the page. */
+  readonly onPageMessage?: ((data: unknown) => void) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
@@ -575,7 +579,9 @@ export function HtmlRenderDocument(props: {
     const imageRequest = readHtmlRenderImageRequest(event.data);
     if (imageRequest !== undefined) {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
+      return;
     }
+    props.onPageMessage?.(event.data);
   });
   // Attach at commit because a fast page may post its initial height before passive effects run.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
@@ -615,6 +621,7 @@ export function HtmlRenderDocument(props: {
           }
           // Covers a theme change that landed while the page was loading.
           postTheme();
+          props.onLoaded?.();
           postShortcuts();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.

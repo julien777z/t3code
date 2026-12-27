@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "ui-mod",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -123,7 +124,16 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  | UiModSurface;
+
+/** A mod's panel. The title is the mod's when the tab opened, shown until the mod loads. */
+export type UiModSurface = {
+  id: `ui-mod:${string}`;
+  kind: "ui-mod";
+  modId: string;
+  title: string;
+};
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -214,7 +224,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "ui-mod"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -263,6 +280,7 @@ interface RightPanelStoreState {
     },
   ) => void;
   openIssue: (ref: ScopedThreadRef, target: IssueSurfaceTarget) => void;
+  openUiMod: (ref: ScopedThreadRef, mod: { id: string; title: string }) => void;
   /**
    * Makes `target` the panel's one tab, in place of the run it held. The panel opens only the
    * first time; after that it stays as the user left it.
@@ -351,6 +369,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "ui-mod"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -1316,6 +1335,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 }
               : next;
           }),
+        ),
+      openUiMod: (ref, mod) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, {
+              id: `ui-mod:${mod.id}`,
+              kind: "ui-mod",
+              modId: mod.id,
+              title: mod.title,
+            }),
+          ),
         ),
       openWorkflowRun: (ref, target) =>
         set((state) =>

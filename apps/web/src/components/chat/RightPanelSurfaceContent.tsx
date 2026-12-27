@@ -15,6 +15,7 @@ import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
+import { UiModPanel } from "../../uiMods/UiModPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
@@ -99,6 +100,8 @@ interface RightPanelSurfaceContentProps {
     image: ComposerImageAttachment | null,
   ) => void;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
+  /** Puts text a mod's page offers in the message box. */
+  readonly onInsertText: (text: string) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
@@ -436,6 +439,16 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
           }
           onClose={() => onCloseSurface(surface)}
+        />
+      );
+    case "ui-mod":
+      return (
+        <UiModPanel
+          key={surface.id}
+          surface={surface}
+          environmentId={props.environmentId}
+          threadRef={threadRef}
+          onInsertText={props.onInsertText}
         />
       );
     case "device":

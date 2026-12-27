@@ -152,6 +152,7 @@ export const serverConfigOptions = {
   omitKeybindings: true,
   sparseSettings: true,
   usageLimitSources: true,
+  uiMods: "without-css",
   hostPressure: true,
   usageLimitsCommand: true,
   providerCatalogsOnDemand: true,

@@ -252,6 +252,13 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** A mod's panel, beside the thread it was opened from. */
+  ThreadUiMod: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly modId: string;
+    readonly title: string;
+  };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadWorkspace: {
@@ -339,6 +346,7 @@ export type SettingsRoutes = {
   Language: undefined;
   Appearance: undefined;
   ThreadRows: undefined;
+  Mods: undefined;
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;

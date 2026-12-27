@@ -74,6 +74,8 @@ import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
+import { ThreadUiModSheet } from "./features/threads/ThreadUiModSheet";
+import { SettingsModsRouteScreen } from "./features/settings/SettingsModsRouteScreen";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
@@ -226,6 +228,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
+  SettingsMods: msg("Mods"),
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
@@ -416,6 +419,11 @@ const SETTINGS_SCREENS = {
   SettingsThreadRows: createNativeStackScreen({
     screen: SettingsThreadRowsRouteScreen,
     linking: "settings/thread-rows",
+    options: settingsPage(),
+  }),
+  SettingsMods: createNativeStackScreen({
+    screen: SettingsModsRouteScreen,
+    linking: "settings/mods",
     options: settingsPage(),
   }),
   SettingsAppearance: createNativeStackScreen({
@@ -927,6 +935,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     LinkedThreadFullscreen: createNativeStackScreen({
       screen: LinkedThreadSheet,
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
+    }),
+    ThreadUiMod: createNativeStackScreen({
+      screen: ThreadUiModSheet,
+      options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
     }),
     ThreadGuestShare: createNativeStackScreen({
       screen: ThreadGuestShareSheet,

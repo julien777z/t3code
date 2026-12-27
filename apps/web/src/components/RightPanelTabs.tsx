@@ -39,7 +39,9 @@ import {
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { UiModPanelActions } from "../uiMods/UiModPanelActions";
 import {
+  BlocksIcon,
   Bot,
   CircleDotIcon,
   Smartphone,
@@ -181,6 +183,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  onAddUiMod: (mod: { id: string; title: string }) => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -364,6 +367,7 @@ function SurfaceMenuItem(props: {
 }
 
 function RightPanelEmptyState(props: {
+  environmentId: EnvironmentId | null;
   open: boolean;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -376,6 +380,7 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  onAddUiMod: (mod: { id: string; title: string }) => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -648,6 +653,11 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
+          <UiModPanelActions
+            variant="launcher"
+            environmentId={props.environmentId}
+            onOpen={props.onAddUiMod}
+          />
         </div>
       </div>
     </div>
@@ -689,6 +699,7 @@ function surfaceTitle(
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
     case "workflow-run":
+    case "ui-mod":
       return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
@@ -805,6 +816,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "ui-mod":
+      return <BlocksIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1917,6 +1930,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    <UiModPanelActions
+                      variant="menu"
+                      environmentId={props.environmentId}
+                      onOpen={props.onAddUiMod}
+                    />
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1997,6 +2015,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddUiMod={props.onAddUiMod}
+            environmentId={props.environmentId}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

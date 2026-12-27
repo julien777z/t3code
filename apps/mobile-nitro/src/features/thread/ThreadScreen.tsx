@@ -167,6 +167,9 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
+import { useShownUiMods } from "../../state/uiMods.ts";
+import { UiModBackground } from "./UiModBackground.tsx";
+import { UiModStrips } from "./UiMods.tsx";
 import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
@@ -801,6 +804,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
+  const uiMods = useShownUiMods(environmentId);
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...activityMenuItems,
@@ -839,6 +843,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    ...uiMods.flatMap(({ id, panel }) =>
+      panel
+        ? [
+            {
+              id: `ui-mod-${id}`,
+              title: panel.title,
+              icon: "square.on.square",
+              onPress: () =>
+                navigation.push("ThreadUiMod", { ...threadRef, modId: id, title: panel.title }),
+            },
+          ]
+        : [],
+    ),
     ...(canShareWithGuest
       ? [
           {
@@ -1314,6 +1331,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             environmentId={environmentId}
           />
         ) : null}
+        <UiModStrips threadRef={threadRef} />
         <ChildThreadApprovals threadRef={threadRef} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
@@ -1438,6 +1456,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 },
               })}
         />
+        <UiModBackground environmentId={environmentId} area="conversation" />
         <ThreadTimelinePane
           threadRef={threadRef}
           guestShare={guestShare}

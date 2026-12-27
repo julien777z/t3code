@@ -49,6 +49,7 @@ import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundW
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
+import { ThreadUiModScreen } from "../features/thread/UiMods.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
 import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.tsx";
@@ -304,6 +305,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadPullRequests"
         component={ThreadPullRequestsScreen}
         options={{ title: m(msg("Linked pull requests")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadUiMod"
+        component={ThreadUiModScreen}
+        options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="ThreadGuestShare"

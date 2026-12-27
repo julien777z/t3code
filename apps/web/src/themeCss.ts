@@ -7,6 +7,7 @@ import { themeCssValueFetches, themeCssWithoutDeclarations } from "@t3tools/shar
 
 let themeSheet: CSSStyleSheet | null = null;
 let appliedCss = "";
+let modSheets: ReadonlyArray<CSSStyleSheet> = [];
 
 type RuleParent = Pick<CSSStyleSheet, "cssRules" | "deleteRule">;
 
@@ -106,11 +107,13 @@ function stripFetches(parent: RuleParent): void {
 const themeCssListeners = new Set<() => void>();
 
 /**
- * The applied theme rules as text, after cleaning, and a way to hear when they change. A
+ * The applied theme and mod rules as text, after cleaning, and a way to hear when they change. A
  * constructed sheet belongs to one document, so a thread pop-out keeps its own copy.
  */
 export function readAppliedThemeCss(): string {
-  return themeSheet ? Array.from(themeSheet.cssRules, (rule) => rule.cssText).join("\n") : "";
+  return [...(themeSheet ? [themeSheet] : []), ...modSheets]
+    .flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText))
+    .join("\n");
 }
 
 export function subscribeThemeCss(listener: () => void): () => void {
@@ -138,5 +141,32 @@ export function applyThemeCss(css: string | undefined): void {
     throw error;
   }
   appliedCss = next;
+  for (const listener of themeCssListeners) listener();
+}
+
+/**
+ * Applies each mod's rules in a sheet of its own, after the theme's, so one mod that cannot be
+ * cleaned takes no other mod's rules with it. `generated` rules are the app's and may show a blob.
+ */
+export function applyUiModCss(
+  mods: ReadonlyArray<{ readonly css: string; readonly generated: boolean }>,
+): void {
+  if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
+  const previous = new Set(modSheets);
+  modSheets = mods.flatMap(({ css, generated }) => {
+    const sheet = new CSSStyleSheet();
+    try {
+      sheet.replaceSync(generated ? css : withoutFetchingShorthands(css));
+      if (!generated) stripFetches(sheet);
+      return [sheet];
+    } catch (error) {
+      console.error("A mod's CSS could not be applied.", error);
+      return [];
+    }
+  });
+  document.adoptedStyleSheets = [
+    ...document.adoptedStyleSheets.filter((sheet) => !previous.has(sheet)),
+    ...modSheets,
+  ];
   for (const listener of themeCssListeners) listener();
 }

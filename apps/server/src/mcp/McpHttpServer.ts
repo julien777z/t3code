@@ -94,6 +94,10 @@ import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
+import { UiAuditTool, UiAuditToolkit, UiModsToolkit } from "./toolkits/uiMods/tools.ts";
+import * as UiModsHandlers from "./toolkits/uiMods/handlers.ts";
+import * as UiAudit from "../uiAudit/UiAudit.ts";
+import * as UiMods from "../uiMods.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -1685,6 +1689,36 @@ const layerThemeToolkit = servedToolkitRegistration(ThemeToolkit, ThemeHandlers.
   Layer.provide(ThreadCommandExecutor.layer),
 );
 
+const registerUiAudit = Effect.fn("McpHttpServer.registerUiAudit")(function* () {
+  const audit = yield* UiAudit.UiAudit;
+  const mods = yield* UiMods.UiModService;
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const built = yield* decodeAsAdvertised(UiAuditToolkit);
+  yield* registerImageTool(
+    UiAuditTool,
+    (payload) =>
+      built
+        .handle("t3_ui_audit", payload)
+        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+    (effect) =>
+      effect.pipe(
+        Effect.provideService(UiAudit.UiAudit, audit),
+        Effect.provideService(UiMods.UiModService, mods),
+        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+      ),
+    "audit",
+    (error) =>
+      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+        ? error.message
+        : "The interface could not be audited.",
+  );
+});
+
+const layerUiModsToolkit = Layer.mergeAll(
+  servedToolkitRegistration(UiModsToolkit, UiModsHandlers.layer),
+  imageToolRegistration(registerUiAudit(), UiModsHandlers.layerAudit),
+).pipe(Layer.provide(UiAudit.layer));
+
 // Only the unreleased Nitro app can place these widgets, so agents see the tools behind a flag.
 const layerHomeWidgetToolkit = Layer.unwrap(
   Effect.map(Effect.serviceOption(FeatureFlags.FeatureFlags), (flags) =>
@@ -1780,6 +1814,7 @@ export const layerTools = Layer.mergeAll(
   layerFeedbackToolkit,
   layerEnvironmentToolkit,
   layerThemeToolkit,
+  layerUiModsToolkit,
   layerHomeWidgetToolkit,
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,

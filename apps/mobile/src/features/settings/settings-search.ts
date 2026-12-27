@@ -73,6 +73,11 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
   ],
+  SettingsMods: [
+    msg({ context: "settings search keyword" })`panels`,
+    msg({ context: "settings search keyword" })`background`,
+    msg({ context: "settings search keyword" })`customize`,
+  ],
   SettingsThreadRows: [
     msg("Swipe actions"),
     msg("Full swipe"),

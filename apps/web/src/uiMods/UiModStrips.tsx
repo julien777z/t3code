@@ -1,0 +1,49 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useEffect } from "react";
+
+import { useRightPanelStore } from "../rightPanelStore";
+import { LINKED_UI_MOD_PANEL, useShownUiMods } from "./uiModState";
+import { UiModPageFrame } from "./UiModPageFrame";
+
+let linkedPanelOpened = false;
+
+/** The strips of the mods that are on, above the message box. */
+export function UiModStrips(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef | null;
+  readonly onInsertText: (text: string) => void;
+}) {
+  const mods = useShownUiMods(props.environmentId);
+  const linked = mods.find(({ id }) => id === LINKED_UI_MOD_PANEL);
+  const { threadRef } = props;
+  const linkedTitle = linked?.panel?.title;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the panel the address names, once its mod has arrived
+  useEffect(() => {
+    if (linkedPanelOpened || !threadRef || !LINKED_UI_MOD_PANEL || !linkedTitle) return;
+    linkedPanelOpened = true;
+    useRightPanelStore
+      .getState()
+      .openUiMod(threadRef, { id: LINKED_UI_MOD_PANEL, title: linkedTitle });
+  }, [threadRef, linkedTitle]);
+  const strips = mods.flatMap(({ id, name, strip }) => (strip ? [{ id, name, ...strip }] : []));
+  if (strips.length === 0) return null;
+  return (
+    // Tall strips scroll together, so they never push the message box off a short window.
+    <div className="pointer-events-auto mb-2 flex max-h-[35vh] flex-col gap-2 overflow-y-auto">
+      {strips.map(({ id, name, height, revision }) => (
+        <div key={id} data-ui-mod-strip={id} className="shrink-0" style={{ height }}>
+          <UiModPageFrame
+            key={revision}
+            environmentId={props.environmentId}
+            threadRef={props.threadRef}
+            modId={id}
+            page="strip"
+            title={name}
+            onInsertText={props.onInsertText}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}

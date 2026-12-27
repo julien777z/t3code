@@ -28,6 +28,7 @@ export const WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS = {
   keybindingsOverridesOnly: true,
   sparseSettings: true,
   environmentThemes: shouldSubscribeEnvironmentThemes,
+  uiMods: "with-css",
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,

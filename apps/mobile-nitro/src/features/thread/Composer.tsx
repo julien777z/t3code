@@ -599,6 +599,12 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
   return true;
 }
 
+/** Adds text to the end of the thread's draft, on screen or saved. */
+export function appendComposerText(ref: ScopedThreadRef, text: string): void {
+  const current = readComposerDraft(draftKeyOf(ref)).text;
+  queueComposerDraft(ref, `${current}${leadingBoundary(current, current.length)}${text}`);
+}
+
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;

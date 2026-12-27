@@ -2213,6 +2213,18 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    setUiModEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:set-enabled",
+      tag: WS_METHODS.uiModsSetEnabled,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:delete",
+      tag: WS_METHODS.uiModsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     deleteHomeWidget: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:home-widget:delete",
       tag: WS_METHODS.homeWidgetsDelete,

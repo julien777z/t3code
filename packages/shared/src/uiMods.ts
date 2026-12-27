@@ -25,10 +25,13 @@ window.addEventListener("message",function(event){var data=event.data;if(!data||
 window.t3=Object.freeze({get thread(){return thread;},onThread:function(listener){listeners.push(listener);if(thread)listener(thread);},insertText:function(text){send({jsonrpc:"2.0",method:${JSON.stringify(INSERT_TEXT_METHOD)},params:{text:String(text)}});}});
 })();`;
 
+// The app shows through a page, and a strip has no room for the gutter other HTML pages get.
+const PAGE_STYLE = "html:root,html:root body{background:transparent}html:root{padding:0}";
+
 /** The document the asset route serves for a mod's page. */
 export function uiModPageDocument(html: string): string {
   const page = injectHtmlRenderBootstrap(html).replace(/^\s*<!doctype[^>]*>/i, "");
-  return `<!doctype html><script>${PAGE_SCRIPT}</script>${page}`;
+  return `<!doctype html><script>${PAGE_SCRIPT}</script><style>${PAGE_STYLE}</style>${page}`;
 }
 
 export function uiModThreadContextMessage(params: UiModThreadContext) {
