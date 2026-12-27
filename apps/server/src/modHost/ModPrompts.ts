@@ -147,6 +147,7 @@ export const makeModPrompts = Effect.gen(function* () {
                   id: idAllocator.derive.runSignalTurnItem({ runId, signal: `mod:${message.id}` }),
                   type: "system_notice" as const,
                   message: notice,
+                  level: "info" as const,
                   threadId,
                   runId,
                   nodeId,

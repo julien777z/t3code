@@ -71,6 +71,26 @@ describe("ModHost", () => {
     ),
   );
 
+  it.live("names the mods that changed something, going in or coming back", () =>
+    withHost(
+      {
+        "a-after": `export const register = (on) => on("prompt.submit", async ($, e, next) => ({ ...(await next(e)), note: "added" }));`,
+        "b-only-looks": `export const register = (on) => on("prompt.submit", async ($, e, next) => await next(e));`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          const { by } = yield* Effect.promise(() =>
+            host.dispatch({
+              event: "prompt.submit",
+              e: { text: "Water bed one" },
+              core: async ({ text }) => ({ text }),
+            }),
+          );
+          assert.deepEqual(by, ["a-after"]);
+        }),
+    ),
+  );
+
   it.live("skips a hook that fails, and never runs the rest twice", () =>
     withHost(
       {

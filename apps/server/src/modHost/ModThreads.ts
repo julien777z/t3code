@@ -202,6 +202,7 @@ const make = Effect.gen(function* () {
               id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: `mod-sent:${id}` }),
               type: "system_notice",
               message: `The mod ${name} sent a message to this thread.`,
+              level: "info",
               threadId: thread.id,
               runId: run.id,
               nodeId: run.rootNodeId,

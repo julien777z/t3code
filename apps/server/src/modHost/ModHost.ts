@@ -394,7 +394,9 @@ const make = Effect.gen(function* () {
         // A page gets whatever its mod returns. Other events have answers of a known shape.
         const answer = only !== undefined && value !== undefined ? { value } : asAnswer(value);
         if (answer === null) return below === undefined ? next(input) : await below;
-        if (below === undefined) by.add(mod.name);
+        if (below === undefined || JSON.stringify(answer) !== JSON.stringify(await below)) {
+          by.add(mod.name);
+        }
         return answer;
       } catch (cause) {
         const reason = cause instanceof Error ? cause.message : String(cause);
