@@ -111,6 +111,70 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
     }),
   );
 
+  it.effect("gives another provider what mods let through, without what they refused", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const row = (id: string, text: string, ordinal: number) => {
+        const item = importedItem({ role: "user", id, text, ordinal });
+        return item.type === "user_message" ? item : assert.fail("Expected a user message");
+      };
+      const items = [
+        {
+          ...row("changed", "Water bed ORIGINAL", 1),
+          modOutcome: { by: ["Swapper"], text: "Water bed SENT" },
+        },
+        {
+          ...row("refused", "Plant REFUSED weeds", 2),
+          attachments: [
+            {
+              type: "image" as const,
+              id: "weeds-picture",
+              name: "WEEDS.png",
+              mimeType: "image/png",
+              sizeBytes: 5,
+            },
+          ],
+          modOutcome: { by: ["Guard"], refused: "No weeds." },
+        },
+      ];
+      const target = {
+        targetRunId: RunId.make("run:after-mods"),
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      };
+      const source = {
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        fromProviderInstanceId: ProviderInstanceId.make("claude"),
+        coveredRunOrdinals: { from: 1, to: 2 },
+      };
+      const threadId = ThreadId.make("thread:legacy-context");
+      const handoffs = [
+        yield* service.prepareLegacyImport({ ...target, threadId, items }),
+        yield* service.prepareProviderHandoff({
+          ...target,
+          ...source,
+          threadId,
+          strategy: "full_thread_summary",
+          items,
+        }),
+        yield* service.prepareForkDelta({
+          ...target,
+          ...source,
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make("thread:parent"),
+          deltaItems: items,
+        }),
+      ];
+      for (const handoff of handoffs) {
+        const text = JSON.stringify(handoff);
+        assert.include(text, "SENT");
+        for (const kept of ["ORIGINAL", "REFUSED", "WEEDS"]) assert.notInclude(text, kept);
+      }
+    }),
+  );
+
   it.effect("drops older turns once a newer turn is truncated", () =>
     Effect.gen(function* () {
       const service = yield* ContextHandoffService.ContextHandoffServiceV2;

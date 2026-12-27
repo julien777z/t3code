@@ -28,7 +28,7 @@ describe("makeModToolCalls", () => {
   it("holds a hook between the two halves of a call, and ends it when nobody says how it went", async () => {
     const seen: Array<ModAnswer> = [];
     const calls = callsThrough(async ({ e, core }) => {
-      const ran = await core({ ...e, command: "water bed two" });
+      const ran = await core({ ...e, command: "water bed two" }, ["Gardener"]);
       seen.push(ran);
       return { ...ran, result: "dry" };
     });
@@ -45,20 +45,23 @@ describe("makeModToolCalls", () => {
   it("leaves a tool's own fields of the same names alone, and tells the user of a change", async () => {
     const notices: Array<string> = [];
     const input = { thread: "garden", tool: "hose", bed: "one" };
-    const unchanged = callsThrough(({ e, core }) => core(e));
+    const unchanged = callsThrough(({ e, core }) => core(e, []));
     expect(await unchanged.before({ id: "call-1", tool: "mcp__water", input })).toEqual({});
     const changed = callsThrough(
-      ({ e, core }) => core({ ...e, bed: "two" }),
+      ({ e, core }) => core({ ...e, bed: "two" }, ["Gardener"]),
       ({ notice }) => notices.push(notice),
     );
     expect(await changed.before({ id: "call-2", tool: "mcp__water", input })).toEqual({
       input: { ...input, bed: "two" },
     });
-    expect(notices).toHaveLength(1);
+    expect(notices).toEqual([expect.stringContaining("Gardener changed this mcp__water call")]);
   });
 
   it("keeps a background subagent's call open when the thread's own turn ends", async () => {
-    const calls = callsThrough(async ({ e, core }) => ({ ...(await core(e)), result: "hidden" }));
+    const calls = callsThrough(async ({ e, core }) => ({
+      ...(await core(e, [])),
+      result: "hidden",
+    }));
     await calls.before({ ...water, agentId: "gardener" });
     calls.end({ agentId: undefined });
     expect(await calls.after("call-1", "secret", false)).toEqual({ result: "hidden" });
@@ -66,7 +69,7 @@ describe("makeModToolCalls", () => {
 
   it("never gives Claude a permission decision with a rewrite", async () => {
     const hooks = claudeToolHooks(
-      callsThrough(({ e, core }) => core({ ...e, command: "water bed two" })),
+      callsThrough(({ e, core }) => core({ ...e, command: "water bed two" }, ["Gardener"])),
     );
     const output = await hooks.PreToolUse![0]!.hooks[0]!(
       {

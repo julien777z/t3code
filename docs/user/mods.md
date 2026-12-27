@@ -25,7 +25,7 @@ A page in a mod runs its own script, kept apart from T3 Code. It sees the thread
 
 Mods belong to an environment. Panels and strips show in that environment's threads on every device. Styles, and backgrounds on web and desktop, come from the server that serves the app, as [environment themes](./appearance.md#environment-themes) do.
 
-The phone apps show panels (from the thread's menu), strips, and backgrounds behind the conversation. They have no styles and no background behind the thread list.
+The phone apps show panels (from the menu in the thread's header), strips, and backgrounds behind the conversation. They have no styles and no background behind the thread list.
 
 ## If a mod gets in the way
 

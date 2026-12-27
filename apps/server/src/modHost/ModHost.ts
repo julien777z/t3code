@@ -35,7 +35,7 @@ export interface ModDispatch {
   readonly event: string;
   readonly e: ModEvent;
   /** What happens when every hook has passed the event on. */
-  readonly core: (e: ModEvent) => Promise<ModAnswer>;
+  readonly core: (e: ModEvent, changedBy: ReadonlyArray<string>) => Promise<ModAnswer>;
   readonly signal?: AbortSignal | undefined;
   /** Asks this mod alone. */
   readonly only?: UiModId | undefined;
@@ -90,6 +90,15 @@ const matches = (hook: Pick<ModHook, "event" | "matcher">, event: string, e: Mod
     Array.isArray(wanted) ? wanted.includes(e[key]) : wanted === e[key],
   );
 
+/** What a mod keeps. One per id: a new version goes on with the old one's, writes included. */
+interface Kept {
+  readonly id: UiModId;
+  data: ModData;
+  /** Its writes, one after another, so an older value never lands last. */
+  saving: Promise<unknown>;
+  deleted: boolean;
+}
+
 interface Running {
   readonly id: UiModId;
   readonly name: string;
@@ -102,9 +111,7 @@ interface Running {
   stopped: boolean;
   /** Settles when the mod has registered, or cannot. */
   settled: ReturnType<typeof Promise.withResolvers<void>>;
-  data: ModData;
-  /** Its writes, one after another, so an older value never lands last. */
-  saving: Promise<unknown>;
+  readonly kept: Kept;
   state: UiModState;
 }
 
@@ -136,9 +143,10 @@ const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed(() => NO_DATA),
     );
-  const saveData = (mod: Running): Promise<void> => {
-    const written = mod.saving.then(() => run(writeData(mod.id, mod.data)));
-    mod.saving = written.catch(() => {});
+  const kept = new Map<UiModId, Kept>();
+  const saveData = (of: Kept): Promise<void> => {
+    const written = of.saving.then(() => (of.deleted ? undefined : run(writeData(of.id, of.data))));
+    of.saving = written.catch(() => {});
     return written;
   };
   const writeData = (id: UiModId, data: ModData) =>
@@ -149,19 +157,19 @@ const make = Effect.gen(function* () {
   const requests: Readonly<
     Record<string, (mod: Running, args: ReadonlyArray<unknown>) => Promise<unknown>>
   > = {
-    "store.get": async (mod, [key]) => mod.data.store[String(key)],
+    "store.get": async (mod, [key]) => mod.kept.data.store[String(key)],
     "store.set": async (mod, [key, value]) => {
-      const store = { ...mod.data.store, [String(key)]: value ?? null };
+      const store = { ...mod.kept.data.store, [String(key)]: value ?? null };
       if (JSON.stringify(store).length > MAX_STORE_CHARS) {
         throw new Error("A mod may keep at most 1 MB.");
       }
-      mod.data = { ...mod.data, store };
-      await saveData(mod);
+      mod.kept.data = { ...mod.kept.data, store };
+      await saveData(mod.kept);
     },
     "store.delete": async (mod, [key]) => {
-      const { [String(key)]: _removed, ...store } = mod.data.store;
-      mod.data = { ...mod.data, store };
-      await saveData(mod);
+      const { [String(key)]: _removed, ...store } = mod.kept.data.store;
+      mod.kept.data = { ...mod.kept.data, store };
+      await saveData(mod.kept);
     },
   };
 
@@ -178,9 +186,9 @@ const make = Effect.gen(function* () {
           const guards = hooks
             .filter(({ guard }) => guard)
             .map(({ event, matcher }) => ({ event, matcher }));
-          mod.data = { ...mod.data, guards: { code: mod.codeHash, hooks: guards } };
+          mod.kept.data = { ...mod.kept.data, guards: { code: mod.codeHash, hooks: guards } };
           // Before anything counts on it: a restart of the server must know what it guards.
-          void saveData(mod)
+          void saveData(mod.kept)
             .catch((cause: unknown) => log(mod.id, String(cause)))
             .then(() => mod.settled.resolve());
           // One crash now and then is not a mod that cannot run.
@@ -212,6 +220,7 @@ const make = Effect.gen(function* () {
         },
         onRequest: ({ noun, method, args }) => {
           const answer = requests[`${noun}.${method}`];
+          if (mod.stopped) return Promise.reject(new Error("This version of the mod is over."));
           return answer === undefined
             ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
             : answer(mod, args);
@@ -238,15 +247,27 @@ const make = Effect.gen(function* () {
     );
     // Read before anything stops. From here to the end nothing waits, so a mod that is replaced
     // guards without a gap.
-    const data = new Map<UiModId, ModData>();
-    for (const [id, { code }] of wanted) {
-      if (running.get(id)?.code !== code) data.set(id, yield* readData(id));
+    for (const id of wanted.keys()) {
+      if (kept.has(id)) continue;
+      const data = yield* readData(id);
+      kept.set(id, { id, data, saving: Promise.resolve(), deleted: false });
+    }
+    // A write that was still waiting must not bring a deleted mod's file back.
+    for (const [id, of] of kept) {
+      if (list.some((mod) => mod.id === id)) continue;
+      of.deleted = true;
+      kept.delete(id);
+      const removed = of.saving.then(() =>
+        run(fs.remove(dataPath(id), { force: true }).pipe(Effect.ignore({ log: true }))),
+      );
+      of.saving = removed;
     }
     for (const mod of running.values()) {
       if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
     }
     for (const [id, { name, code }] of wanted) {
-      if (running.has(id)) continue;
+      const own = kept.get(id);
+      if (running.has(id) || own === undefined) continue;
       const mod: Running = {
         id,
         name,
@@ -258,8 +279,7 @@ const make = Effect.gen(function* () {
         restarts: 0,
         stopped: false,
         settled: Promise.withResolvers<void>(),
-        data: data.get(id) ?? NO_DATA,
-        saving: Promise.resolve(),
+        kept: own,
         state: {},
       };
       running.set(id, mod);
@@ -271,8 +291,8 @@ const make = Effect.gen(function* () {
   const missingGuards = (mod: Running) =>
     mod.process !== null && mod.status.state === "running"
       ? []
-      : mod.data.guards.code === mod.codeHash
-        ? mod.data.guards.hooks
+      : mod.kept.data.guards.code === mod.codeHash
+        ? mod.kept.data.guards.hooks
         : [];
 
   const listens: ModHost["Service"]["listens"] = (event, e) =>
@@ -310,7 +330,7 @@ const make = Effect.gen(function* () {
     const runCore = async (input: ModEvent) => {
       budget.pause();
       try {
-        return await core(input);
+        return await core(input, [...by]);
       } finally {
         budget.resume();
       }

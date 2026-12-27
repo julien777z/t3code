@@ -18321,7 +18321,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const interruptTurn = Effect.fn("ClaudeAdapter.interruptTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterInterruptInput) {
-            endModToolCalls({ agentId: undefined });
             const existing = yield* Ref.get(queryContext);
             const currentTurn = yield* Ref.get(activeTurn);
             const requestedNativeThreadId =
@@ -18361,6 +18360,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
               });
             }
+            endModToolCalls({ agentId: undefined });
             yield* Ref.update(interruptedTurns, (current) => {
               const next = new Set(current);
               next.add(turnInput.providerTurnId);

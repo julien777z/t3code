@@ -133,6 +133,52 @@ describe("ModHost", () => {
     ),
   );
 
+  it.live("goes on with a mod's values and guards while a new version replaces it", () => {
+    const code = (version: number) =>
+      `export const register = (on) => { on("tick", async ($) => { await $.store.set("ticks", ${version}); return { version: ${version} }; }); on("prompt.submit", () => ({ deny: "guarded" })).catch(() => ({ deny: "failed" })); };`;
+    return withHost({ beds: code(1) }, (host, mods) =>
+      Effect.gen(function* () {
+        const tick = Effect.promise(() =>
+          host.dispatch({ event: "tick", e: {}, core: async () => ({}) }),
+        );
+        yield* tick;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const { revision } = yield* mods.propose({
+          id: "beds",
+          draft: { name: "beds", code: code(2) },
+        });
+        const guarded = yield* Effect.forkChild(
+          Effect.forEach(Array.from({ length: 200 }), () => submit(host, "Water bed one"), {
+            concurrency: 4,
+          }),
+        );
+        yield* Effect.all(
+          [decideUiMod(mods, { id: "beds", revision, decision: "approve" }), tick],
+          {
+            concurrency: 2,
+          },
+        );
+        for (const { reached } of yield* Fiber.join(guarded)) assert.deepEqual(reached, []);
+
+        yield* Effect.promise(() =>
+          expect
+            .poll(async () => {
+              const { answer } = await host.dispatch({
+                event: "tick",
+                e: {},
+                core: async () => ({}),
+              });
+              return answer.version;
+            })
+            .toBe(2),
+        );
+        const saved = yield* fs.readFileString(`${config.uiModDataDir}/beds.json`);
+        assert.include(saved, '"store":{"ticks":2}');
+      }),
+    );
+  });
+
   it.live("answers a mod's own page and shares its state with it", () =>
     withHost(
       {

@@ -106,6 +106,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { itemsAsSent } from "../modHost/modOutcome.ts";
 import { makeModPrompts } from "../modHost/ModPrompts.ts";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -2497,7 +2498,7 @@ export const layer: Layer.Layer<
             if (commandMessageIds.has(source.userMessageId)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
-          const attachments = missedHistory.flatMap((item) =>
+          const attachments = itemsAsSent(missedHistory).flatMap((item) =>
             "type" in item &&
             item.type === "user_message" &&
             item.runId !== null &&
@@ -3281,7 +3282,9 @@ export const layer: Layer.Layer<
       const handedOffAttachments =
         unansweredRunIds.size === 0
           ? []
-          : (yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]))
+          : itemsAsSent(
+              yield* projectionStore.getTurnStartHistory(input.threadId, [...unansweredRunIds]),
+            )
               .filter(
                 (item) =>
                   item.type === "user_message" &&
@@ -3507,7 +3510,12 @@ export const layer: Layer.Layer<
           ];
           if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
             const { modelSwitch: _shownByHandoff, ...userItem } = prompt;
-            items.push(userItem);
+            // The row was read before mods decided about the message.
+            const { modOutcome } = providerMessage;
+            items.push({
+              ...userItem,
+              ...(providerMessage.id === message.id && modOutcome ? { modOutcome } : {}),
+            });
           }
           for (const item of items) {
             events.push({

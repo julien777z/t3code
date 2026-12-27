@@ -42,9 +42,7 @@ const isPrompt = (message: Message) =>
   message.delegatedCompletion === undefined &&
   message.idleCompaction === undefined &&
   message.notification === undefined &&
-  message.workflowScript !== true &&
-  // Providers run a command only as it was typed.
-  !isSlashCommandMessage(message);
+  message.workflowScript !== true;
 
 const eventOf = (message: Message) => ({
   text: message.text,
@@ -88,10 +86,13 @@ export const makeModPrompts = Effect.gen(function* () {
       by,
       ...(deny !== undefined
         ? { refused: deny }
-        : {
-            ...(typeof text === "string" && text !== message.text ? { text } : {}),
-            ...(typeof context === "string" && context !== "" ? { context } : {}),
-          }),
+        : // Providers run a command only as it was typed, so a mod may refuse one but not change it.
+          isSlashCommandMessage(message)
+          ? {}
+          : {
+              ...(typeof text === "string" && text !== message.text ? { text } : {}),
+              ...(typeof context === "string" && context !== "" ? { context } : {}),
+            }),
     };
     const now = yield* DateTime.now;
     const { threadId } = message;
@@ -100,7 +101,8 @@ export const makeModPrompts = Effect.gen(function* () {
     const { turnItems } = yield* projections
       .getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["user_message"],
-        turnItemRunIds: [runId],
+        // An unsent message that is resumed keeps its row in the run it was written for.
+        turnItemRunIds: message.runId === null ? [runId] : [runId, message.runId],
       })
       .pipe(
         Effect.catchTags({
@@ -127,7 +129,7 @@ export const makeModPrompts = Effect.gen(function* () {
                 type: "turn-item.updated" as const,
                 id: yield* idAllocator.allocate.event({ threadId }),
                 threadId,
-                runId,
+                ...(row.runId === null ? {} : { runId: row.runId }),
                 occurredAt: now,
                 payload: { ...row, modOutcome },
               },

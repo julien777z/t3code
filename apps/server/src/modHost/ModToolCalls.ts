@@ -68,22 +68,22 @@ export function makeModToolCalls(
       const e = eventOf(threadId, call);
       if (!host.listens("tool.call", e)) return {};
       const ran = Promise.withResolvers<ModAnswer>();
-      const reached = Promise.withResolvers<ModEvent>();
+      const reached = Promise.withResolvers<{
+        readonly passed: ModEvent;
+        readonly by: ReadonlyArray<string>;
+      }>();
       const dispatched = host.dispatch({
         event: "tool.call",
         e,
-        core: (passed) => {
-          reached.resolve(passed);
+        core: (passed, by) => {
+          reached.resolve({ passed, by });
           return ran.promise;
         },
         signal,
       });
       const answer = dispatched.then((outcome) => outcome.answer);
       parked.set(call.id, { ran, answer, dispatched, call });
-      const first = await Promise.race([
-        reached.promise.then((passed) => ({ passed })),
-        answer.then((refused) => ({ refused })),
-      ]);
+      const first = await Promise.race([reached.promise, answer.then((refused) => ({ refused }))]);
       if ("refused" in first) {
         parked.delete(call.id);
         return { deny: first.refused.deny ?? "A mod answered this call without running it." };
@@ -92,7 +92,7 @@ export function makeModToolCalls(
       if (same(input, call.input)) return {};
       onChanged({
         id: call.id,
-        notice: `A mod changed this ${call.tool} call. It ran with: ${JSON.stringify(input).slice(0, NOTICE_CHARS)}`,
+        notice: `${first.by.join(", ")} changed this ${call.tool} call to: ${JSON.stringify(input).slice(0, NOTICE_CHARS)}`,
       });
       return { input };
     },
@@ -107,6 +107,12 @@ export function makeModToolCalls(
         onChanged({
           id: `${id}:result`,
           notice: `${by.join(", ") || "A mod"} ${deny === undefined ? "changed" : "withheld"} what the agent saw of this ${call.call.tool} call's result.`,
+        });
+      }
+      if (typeof context === "string") {
+        onChanged({
+          id: `${id}:context`,
+          notice: `${by.join(", ") || "A mod"} told the agent after this ${call.call.tool} call: ${context.slice(0, NOTICE_CHARS)}`,
         });
       }
       return {
