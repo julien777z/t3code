@@ -48,6 +48,8 @@ const ModsReadTool = Tool.make("t3_mods_read", {
         name: Schema.String,
         shown: Schema.Boolean,
         waiting: Schema.optionalKey(UiModChangeKind),
+        /** Why its code does not run. */
+        problem: Schema.optionalKey(Schema.String),
         parts: Schema.Array(Schema.String),
       }),
     ),

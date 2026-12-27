@@ -2314,6 +2314,7 @@ export const layerServerConfigWsRpc = (options: {
       const featureFlags = yield* FeatureFlags.FeatureFlags;
       const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
       const uiMods = yield* UiMods.UiModService;
+      const modStatuses = yield* ModHost.ModHost;
       const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
@@ -2807,13 +2808,20 @@ export const layerServerConfigWsRpc = (options: {
               const uiModUpdates =
                 input.uiMods === undefined
                   ? Stream.empty
-                  : uiMods.streamChanges.pipe(
+                  : Stream.merge(
+                      uiMods.streamChanges,
+                      modStatuses.statusChanges.pipe(Stream.mapEffect(() => uiMods.list)),
+                    ).pipe(
                       Stream.map((mods) => ({
                         version: 1 as const,
                         type: "uiModsUpdated" as const,
                         payload: {
                           mods: mods.map((mod) =>
-                            UiMods.clientUiMod(mod, input.uiMods === "with-css"),
+                            UiMods.clientUiMod(
+                              mod,
+                              input.uiMods === "with-css",
+                              modStatuses.problemOf(mod.id),
+                            ),
                           ),
                         },
                       })),

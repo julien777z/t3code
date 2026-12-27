@@ -37,6 +37,8 @@ it.effect("asks mods once per message and sends the same again after that", () =
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
+    problemOf: () => undefined,
+    statusChanges: Stream.empty,
     dispatch: async ({ e, core }) => {
       asked += 1;
       return { answer: await core({ ...e, text: "Water bed two" }, []), by: ["Swapper"] };
@@ -72,6 +74,8 @@ it.effect("lets a mod refuse a command but not change it", () => {
     statuses: () => new Map(),
     call: () => Effect.die("unused"),
     streamState: () => Stream.empty,
+    problemOf: () => undefined,
+    statusChanges: Stream.empty,
     dispatch: async ({ e, core }) => ({
       answer: String(e.text).includes("secret")
         ? { deny: "Not that." }

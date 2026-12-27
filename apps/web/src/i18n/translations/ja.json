@@ -11405,6 +11405,7 @@
   "fb1ff2118d12cba6": "Styles",
   "bbe0206d49272e4b": ["Delete \"", ["name"], "\"?"],
   "abb43a514244c5fe": "Turn off all",
+  "487f581bd2466774": ["Its code is not running: ", { "i": 1, "v": "v" }],
   "f185179de4cad4e1": ["この環境の npm レジストリで ", ["label"], " の最新リリースが見つかりませんでした。"],
   "6809d46f90948c8f": "リリースを確認しています…",
   "9009d3dd5fa62bb6": [["label"], " に切り替えられませんでした"],

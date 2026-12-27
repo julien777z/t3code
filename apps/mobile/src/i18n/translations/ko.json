@@ -4101,6 +4101,7 @@
   "8d8b53f61fcb4f53": [["count", "plural", { "other": ["에이전트 ", ["count"], "개"] }]],
   "f5655e9e3559a718": "작업 중",
   "8f87dd57633cf866": "승인 필요",
+  "b616d76a107b0b08": ["Its code is not running: ", ["problem"]],
   "80eea8bf570080ab": "Review",
   "885e5b9ea381b95a": "Turn off all",
   "775c4a4f12684201": "입력 필요",

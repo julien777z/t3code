@@ -179,6 +179,29 @@ describe("ModHost", () => {
     );
   });
 
+  it.live("keeps refusing for a guard whose approved edit does not start", () =>
+    withHost(
+      {
+        guard: `export const register = (on) => on("prompt.submit", ($, e, next) => next(e)).catch(() => ({ deny: "failed" }));`,
+      },
+      (host, mods) =>
+        Effect.gen(function* () {
+          assert.deepEqual((yield* submit(host, "Water bed one")).reached, ["Water bed one"]);
+          const { revision } = yield* mods.propose({
+            id: "guard",
+            draft: { name: "guard", code: "export const register = (" },
+          });
+          yield* decideUiMod(mods, { id: "guard", revision, decision: "approve" });
+          yield* Effect.promise(() =>
+            expect.poll(() => host.problemOf("guard")).toContain("SyntaxError"),
+          );
+          const { answer, reached } = yield* submit(host, "Water bed one");
+          assert.include(answer.deny, "is not running");
+          assert.deepEqual(reached, []);
+        }),
+    ),
+  );
+
   it.live("answers a mod's own page and shares its state with it", () =>
     withHost(
       {

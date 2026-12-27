@@ -1,9 +1,10 @@
-import type {
-  UiModCallInput,
-  UiModCallResult,
-  UiModError,
-  UiModId,
-  UiModState,
+import {
+  UI_MOD_PROBLEM_MAX_LENGTH,
+  type UiModCallInput,
+  type UiModCallResult,
+  type UiModError,
+  type UiModId,
+  type UiModState,
 } from "@t3tools/contracts/uiMod";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
@@ -18,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
-import { sha256, type StoredUiMod, uiModFailure, UiModService } from "../uiMods.ts";
+import { type StoredUiMod, uiModFailure, UiModService } from "../uiMods.ts";
 import { startBudget } from "./budget.ts";
 import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
 
@@ -51,6 +52,10 @@ export class ModHost extends Context.Service<
       input: ModDispatch,
     ) => Promise<{ readonly answer: ModAnswer; readonly by: ReadonlyArray<string> }>;
     readonly statuses: () => ReadonlyMap<UiModId, ModStatus>;
+    /** Why a mod that is on does not run. */
+    readonly problemOf: (id: UiModId) => string | undefined;
+    /** Emits when a mod's code starts, stops or fails. */
+    readonly statusChanges: Stream.Stream<void>;
     /** Runs a mod's `ui.call` hook for one of its pages and returns what the hook does. */
     readonly call: (input: UiModCallInput) => Effect.Effect<UiModCallResult, UiModError>;
     /** What a mod's code shares with its pages: now, then after each change. */
@@ -65,22 +70,18 @@ const EVENT_LIMIT_MS = 60_000;
 /** What one mod keeps on the server: its own values, and the guards it last registered. */
 const ModData = Schema.Struct({
   store: Schema.Record(Schema.String, Schema.Unknown),
-  guards: Schema.Struct({
-    /** The hash of the code that registered them. */
-    code: Schema.String,
-    hooks: Schema.Array(
-      Schema.Struct({
-        event: Schema.String,
-        matcher: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
-      }),
-    ),
-  }),
+  guards: Schema.Array(
+    Schema.Struct({
+      event: Schema.String,
+      matcher: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+    }),
+  ),
 });
 type ModData = typeof ModData.Type;
 const ModDataJson = Schema.fromJsonString(ModData);
 const decodeModData = Schema.decodeUnknownExit(ModDataJson);
 const encodeModData = Schema.encodeEffect(ModDataJson);
-const NO_DATA: ModData = { store: {}, guards: { code: "", hooks: [] } };
+const NO_DATA: ModData = { store: {}, guards: [] };
 const MAX_STORE_CHARS = 1_000_000;
 
 /** A matcher's keys must all be equal in the event, or be in its list. */
@@ -103,7 +104,6 @@ interface Running {
   readonly id: UiModId;
   readonly name: string;
   readonly code: string;
-  readonly codeHash: string;
   process: ModProcess | null;
   hooks: ReadonlyArray<ModHook>;
   status: ModStatus;
@@ -119,7 +119,7 @@ const asAnswer = (value: unknown): ModAnswer | null =>
   typeof value === "object" && value !== null ? (value as ModAnswer) : null;
 
 const make = Effect.gen(function* () {
-  const { uiModDataDir } = yield* ServerConfig.ServerConfig;
+  const { uiModDataDir, uiModsDir } = yield* ServerConfig.ServerConfig;
   const mods = yield* UiModService;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -132,6 +132,11 @@ const make = Effect.gen(function* () {
   const setState = (mod: Running, state: UiModState) => {
     mod.state = state;
     void run(PubSub.publish(stateChanges, mod.id));
+  };
+  const statusChanges = yield* PubSub.sliding<void>(1);
+  const setStatus = (mod: Running, status: ModStatus) => {
+    mod.status = status;
+    void run(PubSub.publish(statusChanges, undefined));
   };
   const dataPath = (id: UiModId) => path.join(uiModDataDir, `${id}.json`);
 
@@ -174,7 +179,7 @@ const make = Effect.gen(function* () {
   };
 
   const launch = (mod: Running) => {
-    mod.status = { state: "starting" };
+    setStatus(mod, { state: "starting" });
     setState(mod, {});
     const { id, name, code } = mod;
     const started = startModProcess(
@@ -182,11 +187,11 @@ const make = Effect.gen(function* () {
       {
         onReady: (hooks) => {
           mod.hooks = hooks;
-          mod.status = { state: "running" };
+          setStatus(mod, { state: "running" });
           const guards = hooks
             .filter(({ guard }) => guard)
             .map(({ event, matcher }) => ({ event, matcher }));
-          mod.kept.data = { ...mod.kept.data, guards: { code: mod.codeHash, hooks: guards } };
+          mod.kept.data = { ...mod.kept.data, guards };
           // Before anything counts on it: a restart of the server must know what it guards.
           void saveData(mod.kept)
             .catch((cause: unknown) => log(mod.id, String(cause)))
@@ -199,9 +204,9 @@ const make = Effect.gen(function* () {
         onDown: (reason) => {
           mod.process = null;
           log(mod.id, reason);
-          if (mod.restarts >= MAX_RESTARTS) mod.status = { state: "failed", reason };
+          if (mod.restarts >= MAX_RESTARTS) setStatus(mod, { state: "failed", reason });
           else {
-            mod.status = { state: "restarting", reason };
+            setStatus(mod, { state: "restarting", reason });
             void run(Effect.sleep(Duration.millis(500 * 4 ** mod.restarts))).then(() => {
               if (!mod.stopped) launch(mod);
             });
@@ -252,15 +257,21 @@ const make = Effect.gen(function* () {
       const data = yield* readData(id);
       kept.set(id, { id, data, saving: Promise.resolve(), deleted: false });
     }
-    // A write that was still waiting must not bring a deleted mod's file back.
+    // A write that was still waiting must not bring a deleted mod's file back, and a mod made
+    // again under the same id waits for that. A record that cannot be read is not a deleted one.
     for (const [id, of] of kept) {
-      if (list.some((mod) => mod.id === id)) continue;
-      of.deleted = true;
-      kept.delete(id);
-      const removed = of.saving.then(() =>
-        run(fs.remove(dataPath(id), { force: true }).pipe(Effect.ignore({ log: true }))),
-      );
-      of.saving = removed;
+      if (wanted.has(id)) of.deleted = false;
+      else if (!of.deleted && !list.some((mod) => mod.id === id)) {
+        const recorded = yield* fs
+          .exists(path.join(uiModsDir, `${id}.json`))
+          .pipe(Effect.orElseSucceed(() => true));
+        if (recorded) continue;
+        of.deleted = true;
+        of.data = NO_DATA;
+        of.saving = of.saving.then(() =>
+          run(fs.remove(dataPath(id), { force: true }).pipe(Effect.ignore({ log: true }))),
+        );
+      }
     }
     for (const mod of running.values()) {
       if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
@@ -272,7 +283,6 @@ const make = Effect.gen(function* () {
         id,
         name,
         code,
-        codeHash: sha256(code),
         process: null,
         hooks: [],
         status: { state: "starting" },
@@ -287,13 +297,12 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** The guards of a mod that cannot answer now. */
+  /**
+   * The guards of a mod that cannot answer now: those it last registered, also when that was an
+   * earlier version. An approved edit that never starts must not take its guards away.
+   */
   const missingGuards = (mod: Running) =>
-    mod.process !== null && mod.status.state === "running"
-      ? []
-      : mod.kept.data.guards.code === mod.codeHash
-        ? mod.kept.data.guards.hooks
-        : [];
+    mod.process !== null && mod.status.state === "running" ? [] : mod.kept.data.guards;
 
   const listens: ModHost["Service"]["listens"] = (event, e) =>
     [...running.values()].some(
@@ -417,6 +426,13 @@ const make = Effect.gen(function* () {
   };
 
   return ModHost.of({
+    problemOf: (id) => {
+      const status = running.get(id)?.status;
+      return status !== undefined && "reason" in status
+        ? status.reason.slice(0, UI_MOD_PROBLEM_MAX_LENGTH)
+        : undefined;
+    },
+    statusChanges: Stream.fromPubSub(statusChanges),
     call,
     streamState,
     listens,

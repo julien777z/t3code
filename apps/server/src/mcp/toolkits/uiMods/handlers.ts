@@ -2,8 +2,10 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { UiModError, UiModVersion } from "@t3tools/contracts/uiMod";
 import { UI_MOD_GUIDE } from "@t3tools/shared/uiMods";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Struct from "effect/Struct";
 
+import * as ModHost from "../../../modHost/ModHost.ts";
 import * as UiAudit from "../../../uiAudit/UiAudit.ts";
 import * as UiMods from "../../../uiMods.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -32,6 +34,7 @@ export const layer = McpToolAccess.toLayer(UiModsToolkit, {
     Effect.gen(function* () {
       const mods = yield* (yield* UiMods.UiModService).list;
       const found = mods.find((mod) => mod.id === id);
+      const host = yield* Effect.serviceOption(ModHost.ModHost);
       if (id !== undefined && found === undefined) {
         return yield* refused(`There is no mod named "${id}".`);
       }
@@ -39,11 +42,13 @@ export const layer = McpToolAccess.toLayer(UiModsToolkit, {
       return {
         mods: mods.map(({ approved, pending, ...mod }) => {
           const version = pending?.version ?? approved;
+          const problem = Option.getOrUndefined(host)?.problemOf(mod.id);
           return {
             id: mod.id,
             name: version?.name ?? mod.id,
             shown: mod.enabled,
             ...(pending === null ? {} : { waiting: pending.kind }),
+            ...(problem === undefined ? {} : { problem }),
             parts: partsOf(version),
           };
         }),

@@ -3,7 +3,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UiMod } from "@t3tools/contracts/uiMod";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { T, useGT } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -132,11 +132,20 @@ function UiModRow(props: {
       }
       description={version?.description ? <span dir="auto">{version.description}</span> : undefined}
       status={
-        version
-          ? uiModParts(version)
-              .map((part) => partLabels[part])
-              .join(" · ")
-          : undefined
+        <>
+          {version
+            ? uiModParts(version)
+                .map((part) => partLabels[part])
+                .join(" · ")
+            : null}
+          {mod.problem === undefined ? null : (
+            <span role="alert" className="block whitespace-pre-wrap text-destructive-foreground">
+              <T>
+                Its code is not running: <Var>{mod.problem}</Var>
+              </T>
+            </span>
+          )}
+        </>
       }
       control={
         <div className="flex items-center gap-2">

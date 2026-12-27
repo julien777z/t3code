@@ -18,6 +18,8 @@ const callsThrough = (
       statuses: () => new Map(),
       call: () => Effect.die("unused"),
       streamState: () => Stream.empty,
+      problemOf: () => undefined,
+      statusChanges: Stream.empty,
     },
     ThreadId.make("thread-beds"),
     onChanged,

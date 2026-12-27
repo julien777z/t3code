@@ -84,9 +84,13 @@ const pendingFields = {
   at: IsoDateTime,
 };
 
+export const UI_MOD_PROBLEM_MAX_LENGTH = 1_000;
+
 export const UiMod = Schema.Struct({
   id: UiModId,
   enabled: Schema.Boolean,
+  /** Why its code does not run, while it is on. */
+  problem: Schema.optional(Schema.String.check(Schema.isMaxLength(UI_MOD_PROBLEM_MAX_LENGTH))),
   approved: Schema.NullOr(UiModView),
   pending: Schema.NullOr(Schema.Struct({ ...pendingFields, version: Schema.NullOr(UiModView) })),
 });

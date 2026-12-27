@@ -103,6 +103,9 @@ function EnvironmentMods(props: { readonly target: SettingsTarget }) {
                   description={[
                     ...(mod.pending ? [m(msg("Needs approval"))] : []),
                     ...(version ? uiModParts(version).map((part) => m(PART_LABELS[part])) : []),
+                    ...(mod.problem === undefined
+                      ? []
+                      : [m(msg`Its code is not running: ${{ problem: mod.problem }}`)]),
                   ].join(" · ")}
                   value={mod.enabled}
                   disabled={!canWrite || mod.approved === null}

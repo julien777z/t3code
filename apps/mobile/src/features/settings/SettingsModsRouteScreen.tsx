@@ -112,9 +112,13 @@ function EnvironmentMods(props: {
                 key={mod.id}
                 icon="square.on.square"
                 label={name}
-                subtitle={uiModParts(version ?? mod.approved)
-                  .map((part) => partLabels[part])
-                  .join(" · ")}
+                subtitle={
+                  mod.problem === undefined
+                    ? uiModParts(version ?? mod.approved)
+                        .map((part) => partLabels[part])
+                        .join(" · ")
+                    : gt`Its code is not running: ${{ problem: mod.problem }}`
+                }
                 value={mod.enabled}
                 disabled={locked}
                 onValueChange={(enabled) =>
