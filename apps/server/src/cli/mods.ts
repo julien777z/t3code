@@ -12,19 +12,29 @@ import { resolveSettingsPaths } from "./theme.ts";
 const modId = Argument.String("id").pipe(Argument.withSchema(UiModId));
 
 // Works on the files, so it can undo a mod while no client is usable or no server runs.
-const modsDirectory = (baseDir: Option.Option<string>) =>
-  Effect.map(resolveSettingsPaths(baseDir), ({ uiModsDir }) => uiModsDir);
+const modPaths = (baseDir: Option.Option<string>) =>
+  Effect.map(resolveSettingsPaths(baseDir), ({ uiModsDir, uiModApprovalsPath }) => ({
+    uiModsDir,
+    uiModApprovalsPath,
+  }));
 
 const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("List the mods and whether each is on."),
   Command.withHandler(({ baseDir }) =>
     Effect.gen(function* () {
-      const mods = yield* readUiMods(yield* modsDirectory(baseDir));
+      const mods = yield* readUiMods(yield* modPaths(baseDir));
       yield* Console.log(
         mods.length === 0
           ? "No mods."
           : mods
-              .map(({ id, file }) => `${file.enabled ? "on " : "off"}  ${id}  ${file.name}`)
+              .map(({ id, enabled, approved, pending }) =>
+                [
+                  enabled ? "on " : "off",
+                  id,
+                  (approved ?? pending?.version)?.name ?? "",
+                  ...(pending === null ? [] : ["(waiting for approval)"]),
+                ].join("  "),
+              )
               .join("\n"),
       );
     }),
@@ -38,7 +48,7 @@ const switchCommand = (name: "enable" | "disable") =>
     ),
     Command.withHandler(({ baseDir, id }) =>
       Effect.gen(function* () {
-        const store = yield* makeUiModStore(yield* modsDirectory(baseDir));
+        const store = yield* makeUiModStore(yield* modPaths(baseDir));
         yield* store.setEnabled({
           id: Option.getOrUndefined(id),
           enabled: name === "enable",
@@ -54,7 +64,7 @@ const deleteCommand = Command.make("delete", { baseDir: baseDirFlag, id: modId }
   Command.withDescription("Delete a mod."),
   Command.withHandler(({ baseDir, id }) =>
     Effect.gen(function* () {
-      const store = yield* makeUiModStore(yield* modsDirectory(baseDir));
+      const store = yield* makeUiModStore(yield* modPaths(baseDir));
       yield* store.delete(id);
       yield* Console.log(`Deleted ${id}.`);
     }),

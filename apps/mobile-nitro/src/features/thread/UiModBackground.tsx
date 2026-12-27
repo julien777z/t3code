@@ -18,7 +18,13 @@ export function UiModBackground(props: {
   const background = uiModBackgroundFor(useShownUiMods(props.environmentId), props.area);
   const asset = useAssetUrlState(
     background === null ? null : props.environmentId,
-    background === null ? null : { _tag: "ui-mod-background", modId: background.modId },
+    background === null
+      ? null
+      : {
+          _tag: "ui-mod-background",
+          modId: background.id,
+          revision: background.revision,
+        },
   );
   if (background === null || asset._tag !== "Success") return null;
   return (

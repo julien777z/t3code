@@ -40,7 +40,7 @@ export type UiAuditView = "thread" | "home" | "settings";
 export interface UiAuditInput {
   readonly view: UiAuditView;
   readonly threadId?: ThreadId | undefined;
-  /** Mods to add to those already on. Without it, the app as it is now. */
+  /** Mods to show in their newest edit beside those on. Without it, the app as it is now. */
   readonly mods?: ReadonlyArray<UiModId> | undefined;
   readonly panel?: UiModId | undefined;
   readonly appearance: "light" | "dark";
@@ -52,6 +52,8 @@ export interface UiAuditResult {
   readonly png: string;
   readonly findings: ReadonlyArray<string>;
   readonly consoleMessages: ReadonlyArray<string>;
+  /** The revision of each tested mod in the picture. */
+  readonly revisions: Readonly<Record<string, string>>;
 }
 
 export class UiAuditError extends Schema.TaggedError<UiAuditError>()("UiAuditError", {
@@ -144,7 +146,19 @@ const make = Effect.gen(function* () {
             ? "/"
             : `/${encodeURIComponent(environmentId)}/${encodeURIComponent(input.threadId)}`;
       const origin = config.devUrl?.origin ?? resolveLocalOrigin(config.host, config.port);
-      const on = mods.filter((mod) => mod.file.enabled).map((mod) => mod.id);
+      // The newest edit of each tested mod, named by its exact revision.
+      const newest = new Map(
+        [...new Set([...tested, ...(input.panel ? [input.panel] : [])])].flatMap((id) => {
+          const mod = mods.find((candidate) => candidate.id === id);
+          const version = mod?.pending?.version ?? mod?.approved;
+          return version ? [[id, { version, revision: UiMods.versionRevision(version) }]] : [];
+        }),
+      );
+      const on = mods.flatMap((mod) => (mod.enabled ? [mod.id] : []));
+      const named = (id: string) => {
+        const edit = newest.get(id);
+        return edit === undefined ? id : `${id}@${edit.revision}`;
+      };
       const addressWith = (ids: ReadonlyArray<string>, panel?: string) => {
         const url = new URL(path, origin);
         url.searchParams.set("ui-mods", ids.join(",") || "off");
@@ -217,15 +231,23 @@ const make = Effect.gen(function* () {
         }
       });
       const shown = [...new Set([...on, ...tested, ...(input.panel ? [input.panel] : [])])];
-      const css = mods
-        .filter((mod) => (tested.length > 0 ? tested.includes(mod.id) : shown.includes(mod.id)))
-        .map((mod) => mod.file.css ?? "")
+      const css = (
+        tested.length > 0
+          ? tested.map((id) => newest.get(id)?.version.css)
+          : mods.flatMap((mod) => (mod.enabled ? [mod.approved?.css] : []))
+      )
+        .filter((text) => text !== undefined)
         .join("\n");
-      const { png, reading } = yield* readPage(page, addressWith(shown, input.panel), css);
+      const { png, reading } = yield* readPage(
+        page,
+        addressWith(shown.map(named), input.panel),
+        css,
+      );
       return {
         png,
         findings: uiAuditFindings(reading, baseline),
         consoleMessages: [...new Set(consoleMessages)].slice(0, MAX_CONSOLE_MESSAGES),
+        revisions: Object.fromEntries([...newest].map(([id, { revision }]) => [id, revision])),
       };
     },
     Effect.scoped,

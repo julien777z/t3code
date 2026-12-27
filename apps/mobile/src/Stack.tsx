@@ -74,6 +74,7 @@ import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
+import { UiModReviewSheet } from "./features/threads/UiModReviewSheet";
 import { ThreadUiModSheet } from "./features/threads/ThreadUiModSheet";
 import { SettingsModsRouteScreen } from "./features/settings/SettingsModsRouteScreen";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -935,6 +936,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     LinkedThreadFullscreen: createNativeStackScreen({
       screen: LinkedThreadSheet,
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
+    }),
+    UiModReview: createNativeStackScreen({
+      screen: UiModReviewSheet,
+      options: sheetRoute({ detent: 0.82, androidMaxDetent: 0.95 }),
     }),
     ThreadUiMod: createNativeStackScreen({
       screen: ThreadUiModSheet,

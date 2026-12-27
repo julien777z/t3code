@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { shownUiMods } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UiMod } from "@t3tools/contracts/uiMod";
 import * as Atom from "effect/reactivity/Atom";
 
 import { serverEnvironment } from "./server.ts";
@@ -14,4 +15,14 @@ const shownUiModsAtom = Atom.family((environmentId: EnvironmentId) =>
 /** The mods that are on in a thread's environment. */
 export function useShownUiMods(environmentId: EnvironmentId) {
   return useAtomValue(shownUiModsAtom(environmentId));
+}
+
+const NO_MODS: ReadonlyArray<UiMod> = [];
+
+/** Every mod of an environment, with the edits that wait for the user. */
+export function useUiMods(environmentId: EnvironmentId): ReadonlyArray<UiMod> {
+  return useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.uiMods ?? NO_MODS,
+  );
 }

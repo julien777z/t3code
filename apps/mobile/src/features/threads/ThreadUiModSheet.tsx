@@ -22,13 +22,15 @@ export function ThreadUiModSheet({
   const navigation = useNavigation();
   const { environmentId, threadId, modId } = route.params;
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const panel = useShownUiMods(environmentId).find(({ id }) => id === modId)?.panel;
+  const mod = useShownUiMods(environmentId).find(({ id }) => id === modId);
+  const panel = mod?.panel;
   return (
     <View className="flex-1 bg-screen">
       <SheetHeader title={panel?.title ?? gt`Mod`} onClose={() => navigation.goBack()} />
       {panel ? (
         <UiModPageView
-          key={panel.revision}
+          key={panel.page}
+          revision={mod.revision}
           environmentId={environmentId}
           threadRef={threadRef}
           composerDraftKey={scopedThreadKey(threadRef)}

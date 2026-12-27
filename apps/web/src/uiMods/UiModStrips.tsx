@@ -3,12 +3,13 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
-import { LINKED_UI_MOD_PANEL, useShownUiMods } from "./uiModState";
+import { UiModPendingNotice } from "./UiModReviewDialog";
+import { LINKED_UI_MOD_PANEL, usePendingUiMods, useShownUiMods } from "./uiModState";
 import { UiModPageFrame } from "./UiModPageFrame";
 
 let linkedPanelOpened = false;
 
-/** The strips of the mods that are on, above the message box. */
+/** Above the message box: edits waiting for the user, then the strips of the mods that are on. */
 export function UiModStrips(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef | null;
@@ -26,15 +27,22 @@ export function UiModStrips(props: {
       .getState()
       .openUiMod(threadRef, { id: LINKED_UI_MOD_PANEL, title: linkedTitle });
   }, [threadRef, linkedTitle]);
-  const strips = mods.flatMap(({ id, name, strip }) => (strip ? [{ id, name, ...strip }] : []));
-  if (strips.length === 0) return null;
+  const strips = mods.flatMap(({ id, name, revision, strip }) =>
+    strip ? [{ id, name, revision, ...strip }] : [],
+  );
+  const pending = usePendingUiMods(threadRef);
+  if (strips.length === 0 && pending.length === 0) return null;
   return (
     // Tall strips scroll together, so they never push the message box off a short window.
     <div className="pointer-events-auto mb-2 flex max-h-[35vh] flex-col gap-2 overflow-y-auto">
-      {strips.map(({ id, name, height, revision }) => (
+      {pending.map((mod) => (
+        <UiModPendingNotice key={mod.id} environmentId={props.environmentId} mod={mod} />
+      ))}
+      {strips.map(({ id, name, height, revision, page }) => (
         <div key={id} data-ui-mod-strip={id} className="shrink-0" style={{ height }}>
           <UiModPageFrame
-            key={revision}
+            key={page}
+            revision={revision}
             environmentId={props.environmentId}
             threadRef={props.threadRef}
             modId={id}

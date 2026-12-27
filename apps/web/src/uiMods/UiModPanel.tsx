@@ -24,7 +24,8 @@ export function UiModPanel(props: {
   return (
     <div className="min-h-0 flex-1" data-ui-mod-panel={mod.id}>
       <UiModPageFrame
-        key={mod.panel.revision}
+        key={mod.panel.page}
+        revision={mod.revision}
         environmentId={props.environmentId}
         threadRef={props.threadRef}
         modId={mod.id}

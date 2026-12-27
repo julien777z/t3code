@@ -1036,7 +1036,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "environment-update":
     case "theme-set":
     case "mod-set":
-    case "mod-delete":
+    case "mod-change":
     case "widget-set":
     case "widget-delete":
     case "mcp-server-update":

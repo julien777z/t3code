@@ -53,6 +53,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
       ? `Asked by name to change what T3 Code's own sidebar thread rows show: \`t3_theme_set\` does that too`
       : `\`t3_theme_set\` also arranges T3 Code's own sidebar thread rows. Asked by name to change what they show: use it`
   }, never settings.json, and T3's source only when asked to edit it. Any other sidebar is the project's: edit its files.
+- A mod, panel, strip or background for T3 Code itself: \`t3_mods_read\`, then \`t3_mod_set\`. Claude Code mods and plugins (\`plugin-authoring\`) never draw in T3 Code; write one only when asked for Claude Code by name.
 - T3 tools may load late. Try the name once before calling it absent.`,
   `### Visuals and preview
 

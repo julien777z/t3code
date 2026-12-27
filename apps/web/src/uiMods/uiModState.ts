@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { readUiModOverride, shownUiMods } from "@t3tools/client-runtime/ui-mods";
+import { pendingUiMods, readUiModOverride, shownUiMods } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { UiMod } from "@t3tools/contracts/uiMod";
 import * as Atom from "effect/reactivity/Atom";
 
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -30,4 +32,17 @@ export const styledUiModsAtom = Atom.make((get) => {
 /** The mods a thread of this environment shows pages from. */
 export function useShownUiMods(environmentId: EnvironmentId | null) {
   return useAtomValue(shownUiModsAtom(environmentId));
+}
+
+const NO_PENDING: ReadonlyArray<UiMod> = [];
+
+/** The edits this thread's agent made that wait for the user. */
+export function usePendingUiMods(threadRef: ScopedThreadRef | null): ReadonlyArray<UiMod> {
+  const mods = useAtomValue(
+    serverEnvironment.configValueAtom(threadRef?.environmentId ?? null),
+    (config) => config?.uiMods,
+  );
+  const pending = threadRef === null ? NO_PENDING : pendingUiMods(mods, threadRef.threadId);
+  // A page load that pictures chosen mods shows the app, not what waits.
+  return override === "saved" ? pending : NO_PENDING;
 }

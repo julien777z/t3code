@@ -8,7 +8,7 @@ import { styledUiModsAtom } from "./uiModState";
 const RETRY_DELAY_MS = 5_000;
 
 interface ShownImage {
-  readonly revision: string;
+  readonly image: string;
   readonly controller: AbortController;
   url: string | null;
 }
@@ -41,14 +41,14 @@ export function startUiModStyles(): () => void {
   const sync = () => {
     const { environmentId, mods } = appAtomRegistry.get(styledUiModsAtom);
     for (const [id, image] of images) {
-      if (mods.find((mod) => mod.id === id)?.background?.revision !== image.revision) {
+      if (mods.find((mod) => mod.id === id)?.background?.image !== image.image) {
         release(id, image);
       }
     }
-    for (const { id, background } of mods) {
+    for (const { id, revision, background } of mods) {
       if (environmentId === null || !background || images.has(id)) continue;
       const image: ShownImage = {
-        revision: background.revision,
+        image: background.image,
         controller: new AbortController(),
         url: null,
       };
@@ -70,10 +70,11 @@ export function startUiModStyles(): () => void {
         image.url = url;
         paint();
       };
-      loadPublishedBackground(environmentId, { _tag: "ui-mod-background", modId: id }, signal).then(
-        finish,
-        () => finish(null),
-      );
+      loadPublishedBackground(
+        environmentId,
+        { _tag: "ui-mod-background", modId: id, revision },
+        signal,
+      ).then(finish, () => finish(null));
     }
     paint();
   };

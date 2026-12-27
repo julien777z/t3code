@@ -73,6 +73,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { ModsScreen } from "./ModsScreen.tsx";
+import { UiModReviewScreen } from "../thread/UiModReviewScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
@@ -211,6 +212,11 @@ export function SettingsTab() {
         component={StandardModsScreen}
         getId={() => "Mods"}
         options={{ title: m(msg("Mods")) }}
+      />
+      <SettingsStack.Screen
+        name="UiModReview"
+        component={UiModReviewScreen}
+        options={{ title: m(msg("Review mod")) }}
       />
       <SettingsStack.Screen
         name="NavigationTabs"

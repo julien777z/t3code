@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { uiModThreadContext } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { UiModId, UiModPage } from "@t3tools/contracts/uiMod";
+import type { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
 import { readUiModInsertText, uiModThreadContextMessage } from "@t3tools/shared/uiMods";
 import { T, Var } from "gt-react";
 import { useEffect, useRef, useState } from "react";
@@ -20,14 +20,17 @@ export function UiModPageFrame(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef | null;
   readonly modId: UiModId;
+  readonly revision: UiModRevision;
   readonly page: UiModPage;
   readonly title: string;
-  readonly onInsertText: (text: string) => void;
+  /** Left out in a review, where a page may not act. */
+  readonly onInsertText?: (text: string) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const { assetUrl } = useOpenAssetUrlState(props.environmentId, {
     _tag: "ui-mod-page",
     modId: props.modId,
+    revision: props.revision,
     page: props.page,
   });
   const [src, setSrc] = useState<string | null>(null);
@@ -73,7 +76,7 @@ export function UiModPageFrame(props: {
       onLoaded={postContext}
       onPageMessage={(data) => {
         const text = readUiModInsertText(data);
-        if (text !== undefined) props.onInsertText(text);
+        if (text !== undefined) props.onInsertText?.(text);
       }}
     />
   );

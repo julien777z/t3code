@@ -1,4 +1,5 @@
-import { uiModParts, type UiModPart } from "@t3tools/client-runtime/ui-mods";
+import { useNavigation } from "@react-navigation/native";
+import { newestUiModVersion, uiModParts, type UiModPart } from "@t3tools/client-runtime/ui-mods";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
@@ -35,7 +36,10 @@ export function SettingsModsRouteScreen() {
         contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 20 }}
       >
         <Text className="px-1 text-foreground-muted text-sm">
-          <T>Panels, strips and backgrounds that agents add to T3 Code. Styles show on web only.</T>
+          <T>
+            Panels, strips and backgrounds that agents add to T3 Code. You approve each edit. Styles
+            show on web only.
+          </T>
         </Text>
         {sections.length === 0 ? (
           <Text className="px-1 text-foreground-muted text-sm">
@@ -56,6 +60,7 @@ function EnvironmentMods(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const canWrite = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const setEnabled = useAtomCommand(serverEnvironment.setUiModEnabled, { reportFailure: false });
   const remove = useAtomCommand(serverEnvironment.deleteUiMod, { reportFailure: false });
@@ -77,6 +82,10 @@ function EnvironmentMods(props: {
     Dialog.alert(gt`Could not update mods`, atomCommandFailureMessage(result, m));
   };
   const { environmentId } = props;
+  const mods = props.mods.map((mod) => {
+    const version = newestUiModVersion(mod);
+    return { mod, version, name: version?.name ?? mod.id };
+  });
   return (
     <SettingsSection title={props.label}>
       {props.mods.length === 0 ? (
@@ -84,21 +93,36 @@ function EnvironmentMods(props: {
           <T>No mods yet. Ask an agent for one.</T>
         </Text>
       ) : null}
-      {props.mods.map((mod) => (
-        <SettingsSwitchRow
-          key={mod.id}
-          icon="square.on.square"
-          label={mod.name}
-          subtitle={uiModParts(mod)
-            .map((part) => partLabels[part])
-            .join(" · ")}
-          value={mod.enabled}
-          disabled={locked}
-          onValueChange={(enabled) =>
-            void run(() => setEnabled({ environmentId, input: { id: mod.id, enabled } }))
-          }
-        />
-      ))}
+      {mods.flatMap(({ mod, name, version }) => [
+        ...(mod.pending
+          ? [
+              <ListActionRow
+                key={`review-${mod.id}`}
+                icon="exclamationmark.circle"
+                label={gt`Review ${{ name }}`}
+                description={gt`Needs approval`}
+                onPress={() => navigation.navigate("UiModReview", { environmentId, modId: mod.id })}
+              />,
+            ]
+          : []),
+        ...(mod.approved
+          ? [
+              <SettingsSwitchRow
+                key={mod.id}
+                icon="square.on.square"
+                label={name}
+                subtitle={uiModParts(version ?? mod.approved)
+                  .map((part) => partLabels[part])
+                  .join(" · ")}
+                value={mod.enabled}
+                disabled={locked}
+                onValueChange={(enabled) =>
+                  void run(() => setEnabled({ environmentId, input: { id: mod.id, enabled } }))
+                }
+              />,
+            ]
+          : []),
+      ])}
       {props.mods.some((mod) => mod.enabled) ? (
         <ListActionRow
           icon="xmark"
@@ -107,15 +131,15 @@ function EnvironmentMods(props: {
           onPress={() => void run(() => setEnabled({ environmentId, input: { enabled: false } }))}
         />
       ) : null}
-      {props.mods.map((mod) => (
+      {mods.map(({ mod, name }) => (
         <ListActionRow
           key={`delete-${mod.id}`}
           icon="trash"
-          label={gt`Delete ${{ name: mod.name }}`}
+          label={gt`Delete ${{ name }}`}
           tone="danger"
           disabled={locked}
           onPress={() =>
-            Dialog.alert(gt`Delete "${{ name: mod.name }}"?`, gt`This cannot be undone.`, [
+            Dialog.alert(gt`Delete "${{ name }}"?`, gt`This cannot be undone.`, [
               { text: gt`Cancel`, style: "cancel" },
               {
                 text: gt`Delete`,

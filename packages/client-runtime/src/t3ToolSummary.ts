@@ -1755,8 +1755,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Set ${{ count }} mod`,
-                other: part`Set ${{ count }} mods`,
+                one: part`Proposed ${{ count }} mod`,
+                other: part`Proposed ${{ count }} mods`,
               },
             )}`,
           )
@@ -1764,22 +1764,22 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to set ${{ count }} mod`,
-                other: part`Tried to set ${{ count }} mods`,
+                one: part`Tried to propose ${{ count }} mod`,
+                other: part`Tried to propose ${{ count }} mods`,
               },
             )}`,
           );
       break;
     }
-    case "mod-delete": {
+    case "mod-change": {
       const count = selected.length;
       label = done
         ? resolve(
             msg`${plural(
               { count },
               {
-                one: part`Deleted ${{ count }} mod`,
-                other: part`Deleted ${{ count }} mods`,
+                one: part`Proposed ${{ count }} mod change`,
+                other: part`Proposed ${{ count }} mod changes`,
               },
             )}`,
           )
@@ -1787,8 +1787,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to delete ${{ count }} mod`,
-                other: part`Tried to delete ${{ count }} mods`,
+                one: part`Tried to propose ${{ count }} mod change`,
+                other: part`Tried to propose ${{ count }} mod changes`,
               },
             )}`,
           );

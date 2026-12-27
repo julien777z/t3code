@@ -42,6 +42,7 @@ export interface ServerDerivedPaths {
   readonly settingsPath: string;
   readonly environmentThemesDir: string;
   readonly uiModsDir: string;
+  readonly uiModApprovalsPath: string;
   readonly providerStatusCacheDir: string;
   readonly worktreesDir: string;
   /** Where workflow definition files live. In the home itself: they are the user's own code. */
@@ -172,6 +173,7 @@ export const deriveServerPaths = Effect.fn(function* (
     settingsPath: join(stateDir, "settings.json"),
     environmentThemesDir: join(stateDir, "themes"),
     uiModsDir: join(stateDir, "ui-mods"),
+    uiModApprovalsPath: join(stateDir, "ui-mod-approvals.json"),
     providerStatusCacheDir,
     worktreesDir: join(baseDir, "worktrees"),
     workflowsDir: join(baseDir, "workflows"),

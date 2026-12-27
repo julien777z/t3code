@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { uiModThreadContext } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { UiModId, UiModPage } from "@t3tools/contracts/uiMod";
+import type { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
 import { readUiModInsertText, uiModThreadContextMessage } from "@t3tools/shared/uiMods";
 import { T, useGT } from "gt-react-native";
 import * as Atom from "effect/reactivity/Atom";
@@ -27,12 +27,18 @@ export function UiModPageView(props: {
   readonly threadRef: ScopedThreadRef | null;
   readonly composerDraftKey: string | null;
   readonly modId: UiModId;
+  readonly revision: UiModRevision;
   readonly page: UiModPage;
   readonly title: string;
   readonly onInserted?: () => void;
 }) {
   const gt = useGT();
-  const resource = { _tag: "ui-mod-page" as const, modId: props.modId, page: props.page };
+  const resource = {
+    _tag: "ui-mod-page" as const,
+    modId: props.modId,
+    revision: props.revision,
+    page: props.page,
+  };
   const asset = useAssetUrlState(props.environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);

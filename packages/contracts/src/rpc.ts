@@ -507,7 +507,15 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
-import { UiModDeleteInput, UiModError, UiModSetEnabledInput, UiModSubscription } from "./uiMod.ts";
+import {
+  UiModDecideInput,
+  UiModDeleteInput,
+  UiModError,
+  UiModReview,
+  UiModReviewInput,
+  UiModSetEnabledInput,
+  UiModSubscription,
+} from "./uiMod.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -730,6 +738,8 @@ export const WS_METHODS = {
   homeWidgetsApplyEdits: "homeWidgets.applyEdits",
   uiModsSetEnabled: "uiMods.setEnabled",
   uiModsDelete: "uiMods.delete",
+  uiModsReview: "uiMods.review",
+  uiModsDecide: "uiMods.decide",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
   scheduledTasksDelete: "scheduledTasks.delete",
@@ -2761,6 +2771,17 @@ const WsUiModsDeleteRpc = Rpc.make(WS_METHODS.uiModsDelete, {
   error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
 });
 
+const WsUiModsReviewRpc = Rpc.make(WS_METHODS.uiModsReview, {
+  payload: UiModReviewInput,
+  success: UiModReview,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
+const WsUiModsDecideRpc = Rpc.make(WS_METHODS.uiModsDecide, {
+  payload: UiModDecideInput,
+  error: Schema.Union([UiModError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2936,6 +2957,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsApplyEditsRpc,
   WsUiModsSetEnabledRpc,
   WsUiModsDeleteRpc,
+  WsUiModsReviewRpc,
+  WsUiModsDecideRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

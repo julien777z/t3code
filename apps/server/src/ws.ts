@@ -183,6 +183,7 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as UiMods from "./uiMods.ts";
+import { decideUiMod } from "./UiModApprovalWrites.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -4103,6 +4104,16 @@ const layerWsRpc = (
             ),
           [WS_METHODS.uiModsSetEnabled]: (input) => uiModCommands.setEnabled(input),
           [WS_METHODS.uiModsDelete]: (input) => uiModCommands.delete(input.id),
+          [WS_METHODS.uiModsDecide]: (input) => decideUiMod(uiModCommands, input),
+          [WS_METHODS.uiModsReview]: ({ id }) =>
+            uiModCommands.list.pipe(
+              Effect.flatMap((mods) => {
+                const mod = mods.find((candidate) => candidate.id === id);
+                return mod === undefined
+                  ? Effect.fail(UiMods.uiModFailure(id, `There is no mod named "${id}".`))
+                  : Effect.succeed(mod);
+              }),
+            ),
           [WS_METHODS.homeWidgetsSubscribe]: (_input) => homeWidgets.subscribeList(),
           [WS_METHODS.homeWidgetsApplyEdits]: (input) =>
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(

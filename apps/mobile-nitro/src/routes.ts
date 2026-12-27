@@ -252,6 +252,8 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadAgents: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  /** An agent's edit to a mod, waiting for the user. */
+  UiModReview: { readonly environmentId: EnvironmentId; readonly modId: string };
   /** A mod's panel, beside the thread it was opened from. */
   ThreadUiMod: {
     readonly environmentId: EnvironmentId;
@@ -347,6 +349,7 @@ export type SettingsRoutes = {
   Appearance: undefined;
   ThreadRows: undefined;
   Mods: undefined;
+  UiModReview: { readonly environmentId: EnvironmentId; readonly modId: string };
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;

@@ -1,4 +1,4 @@
-import type { UiMod } from "@t3tools/contracts/uiMod";
+import type { UiModView } from "@t3tools/contracts/uiMod";
 
 import { injectHtmlRenderBootstrap } from "./htmlRender.ts";
 import { THEME_CSS_HOOKS } from "./themeCss.ts";
@@ -7,7 +7,7 @@ import { THEME_CSS_HOOKS } from "./themeCss.ts";
 const THREAD_CONTEXT_METHOD = "t3/thread-context";
 /** A page's request to put text in the message box. The app never sends it. */
 const INSERT_TEXT_METHOD = "t3/insert-text";
-export const UI_MOD_INSERT_MAX_LENGTH = 4_000;
+const UI_MOD_INSERT_MAX_LENGTH = 4_000;
 
 export interface UiModThreadContext {
   readonly title: string;
@@ -59,7 +59,7 @@ const AREA_COLORS = {
 
 /** The style rule that shows a mod's image behind its area, under a veil of the theme's color. */
 export function uiModBackgroundCss(
-  background: NonNullable<UiMod["background"]>,
+  background: NonNullable<UiModView["background"]>,
   imageUrl: string,
 ): string {
   const veil = `color-mix(in srgb, var(${AREA_COLORS[background.area]}) ${Math.round(background.dim * 100)}%, transparent)`;
@@ -74,7 +74,7 @@ export function uiModBackgroundCss(
 
 /** What an agent needs to write a mod. `t3_mods_read` returns it. */
 export const UI_MOD_GUIDE = [
-  "A mod adds to T3 Code itself, on top of whichever theme is active. It stays until it is turned off or deleted. Each mod has at least one part:",
+  "A mod adds to T3 Code itself, on top of whichever theme is active. It shows once the user approves it, and stays until it is turned off or deleted. Each mod has at least one part:",
   "- `panel`: { title, html }, a page in a tab of the right panel. On phones it opens from the thread's menu.",
   "- `strip`: { html, height }, a page above the message box, 32 to 240 pixels tall.",
   "- `css`: tweaks for web and desktop. Phones ignore it.",
@@ -88,6 +88,7 @@ export const UI_MOD_GUIDE = [
   "Stable selectors (other class names change between releases, so do not use them):",
   ...THEME_CSS_HOOKS.map((hook) => `- ${hook.selector}: ${hook.styles}`),
   "",
-  "Work in this order: set the mod with `enabled: false`, check it with `t3_ui_audit`, fix what it finds, then set `enabled: true`. Setting a mod replaces all of it, except that its image stays while `background` does.",
-  "The reader can turn mods off in Settings > Mods, or with `t3 mods disable` on the server.",
+  "Every edit waits for the user. Work in this order: propose the mod with `t3_mod_set`, check it with `t3_ui_audit` and `mods`, fix what it finds by proposing it again, then tell the user it is ready to approve. They see it, compare it with the last version and approve or decline it. Until then clients show the last approved version. Never write mod files yourself: content nobody approved is not shown.",
+  "Setting a mod replaces its whole content, except that its image stays while `background` does. To turn a mod on or off, or delete it, propose that with `t3_mod_change`.",
+  "The user can switch and delete mods themselves in Settings > Mods, or with `t3 mods disable` on the server.",
 ].join("\n");

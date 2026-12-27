@@ -94,6 +94,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.homeWidgetsApplyEdits]: AuthOrchestrationOperateScope,
   [WS_METHODS.uiModsSetEnabled]: AuthSettingsWriteScope,
   [WS_METHODS.uiModsDelete]: AuthSettingsWriteScope,
+  // What a mod adds stays on in every client, so agreeing to it takes what running a command does.
+  [WS_METHODS.uiModsDecide]: AuthTerminalOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,

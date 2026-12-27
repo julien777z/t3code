@@ -1,17 +1,25 @@
-// oxlint-disable effecttsgo/node-builtin-import -- content revisions hash synchronously.
+// oxlint-disable effecttsgo/node-builtin-import -- revisions hash synchronously, at every read.
 import * as NodeCrypto from "node:crypto";
 
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type UiMod,
+  type UiModChangeKind,
+  type UiModDraft,
   UiModError,
-  UiModFile,
   UiModId,
+  type UiModImage,
   type UiModPage,
+  UiModRecord,
+  type UiModRevision,
+  UiModVersion,
+  type UiModView,
 } from "@t3tools/contracts/uiMod";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -29,122 +37,181 @@ import * as ServerConfig from "./config.ts";
 import {
   acquireThemePublishLock,
   CSS_LOADS_FILES,
-  findThemeBackground,
   MAX_THEME_BACKGROUND_BYTES,
   readThemeFileGuarded,
-  THEME_BACKGROUND_EXTENSIONS,
 } from "./environmentTheme.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 
-const MOD_FILE_SUFFIX = ".json";
+const RECORD_SUFFIX = ".json";
+const IMAGES_FOLDER = "images";
 const MAX_MODS = 32;
 /** CSS goes to every client that applies it, so all mods share what themes may use in total. */
 const MAX_TOTAL_CSS_BYTES = 2 * 1024 * 1024;
-/** Two full pages and full CSS, at up to 6 bytes per character for a `\uXXXX` escape. */
-const MAX_MOD_FILE_BYTES = 6 * (2 * 512_000 + 100_000) + 16 * 1024;
+/** Two versions of two full pages and full CSS, at up to 6 bytes per character for an escape. */
+const MAX_RECORD_BYTES = 2 * 6 * (2 * 512_000 + 100_000) + 64 * 1024;
+const MAX_APPROVALS_BYTES = 256 * 1024;
 
-const decodeModFile = Schema.decodeUnknownExit(Schema.fromJsonString(UiModFile));
-const encodeModFile = Schema.encodeEffect(fromJsonStringPretty(UiModFile));
+const decodeRecord = Schema.decodeUnknownExit(Schema.fromJsonString(UiModRecord));
+const encodeRecord = Schema.encodeEffect(fromJsonStringPretty(UiModRecord));
+const encodeVersion = Schema.encodeSync(Schema.fromJsonString(UiModVersion));
+const Approvals = Schema.Record(Schema.String, Schema.String);
+const decodeApprovals = Schema.decodeUnknownExit(Schema.fromJsonString(Approvals));
+const encodeApprovals = Schema.encodeEffect(fromJsonStringPretty(Approvals));
 const isModId = Schema.is(UiModId);
+
+/** Where mods live. The approvals sit outside the folder that holds what they approve. */
+export interface UiModPaths {
+  readonly uiModsDir: string;
+  readonly uiModApprovalsPath: string;
+}
 
 export interface StoredUiMod {
   readonly id: UiModId;
-  readonly file: UiModFile;
-  readonly imageRevision: string | undefined;
+  readonly enabled: boolean;
+  /** The version a person approved, with nothing changed since. */
+  readonly approved: UiModVersion | null;
+  readonly pending: UiModRecord["pending"];
 }
 
-export interface UiModSetInput {
-  readonly id: UiModId;
-  readonly file: UiModFile;
-  /** An image to copy beside the mod, in place of the one it has. */
-  readonly imagePath?: string | undefined;
-}
+const sha256 = (data: string | Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(data).digest("hex");
 
-export class UiModService extends Context.Service<
-  UiModService,
-  {
-    readonly list: Effect.Effect<ReadonlyArray<StoredUiMod>>;
-    readonly set: (input: UiModSetInput) => Effect.Effect<StoredUiMod, UiModError>;
-    /** Without `id`, every mod. */
-    readonly setEnabled: (input: {
-      readonly id?: UiModId | undefined;
-      readonly enabled: boolean;
-    }) => Effect.Effect<void, UiModError>;
-    readonly delete: (id: UiModId) => Effect.Effect<void, UiModError>;
-    /** Emits the current mods first, then every change. */
-    readonly streamChanges: Stream.Stream<ReadonlyArray<StoredUiMod>>;
-  }
->()("t3/uiMods/UiModService") {}
+// The schema writes its fields in one order, so equal versions have equal text.
+export const versionRevision = (version: UiModVersion): UiModRevision =>
+  sha256(encodeVersion(version));
 
-const revisionOf = (text: string) =>
-  NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+const changeRevision = (kind: UiModChangeKind, approved: UiModVersion): UiModRevision =>
+  sha256(`${kind}\n${versionRevision(approved)}`);
 
-/** What clients receive: no page HTML, and no CSS for a client that cannot apply it. */
-export function clientUiMod({ id, file, imageRevision }: StoredUiMod, withCss: boolean): UiMod {
-  const { name, description, enabled, css, background, panel, strip } = file;
-  return {
-    id,
-    name,
-    ...(description === undefined ? {} : { description }),
-    enabled,
-    hasCss: Boolean(css?.trim()),
-    ...(withCss && css !== undefined ? { css } : {}),
-    ...(background === undefined || imageRevision === undefined
-      ? {}
-      : { background: { ...background, revision: imageRevision } }),
-    ...(panel === undefined
-      ? {}
-      : { panel: { title: panel.title, revision: revisionOf(panel.html) } }),
-    ...(strip === undefined
-      ? {}
-      : { strip: { height: strip.height, revision: revisionOf(strip.html) } }),
-  };
-}
-
-const fail = (modId: string, message: string, cause?: unknown) =>
+export const uiModFailure = (modId: string, message: string, cause?: unknown) =>
   new UiModError({ modId, message, ...(cause === undefined ? {} : { cause }) });
 
 const NOT_SAVED = "The mod could not be saved. Check that the server's state folder is writable.";
 
-/** Reads the mods in `directory`, skipping files that are not valid mods. */
-export const readUiMods = Effect.fn("uiMods.read")(function* (
+function viewOf(version: UiModVersion, withCss: boolean): UiModView {
+  const { name, description, css, background, panel, strip } = version;
+  return {
+    revision: versionRevision(version),
+    name,
+    ...(description === undefined ? {} : { description }),
+    hasCss: Boolean(css?.trim()),
+    ...(withCss && css !== undefined ? { css } : {}),
+    ...(background === undefined ? {} : { background }),
+    ...(panel === undefined ? {} : { panel: { title: panel.title, page: sha256(panel.html) } }),
+    ...(strip === undefined ? {} : { strip: { height: strip.height, page: sha256(strip.html) } }),
+  };
+}
+
+/** What clients receive: no page HTML, and no CSS for a client that cannot apply it. */
+export function clientUiMod(mod: StoredUiMod, withCss: boolean): UiMod {
+  return {
+    id: mod.id,
+    enabled: mod.enabled,
+    approved: mod.approved && viewOf(mod.approved, withCss),
+    pending: mod.pending && {
+      ...mod.pending,
+      version: mod.pending.version && viewOf(mod.pending.version, withCss),
+    },
+  };
+}
+
+const readApprovals = (approvalsPath: string): Readonly<Record<string, string>> => {
+  const raw = readThemeFileGuarded(approvalsPath, MAX_APPROVALS_BYTES);
+  const decoded = raw === null ? null : decodeApprovals(raw);
+  return decoded !== null && Exit.isSuccess(decoded) ? decoded.value : {};
+};
+
+/**
+ * One mod as it may be used. Content whose hash is not the approved one is never returned as
+ * approved: it is an edit nobody agreed to, however it got into the file.
+ */
+function readRecord(
   directory: string,
+  id: UiModId,
+  approvals: Readonly<Record<string, string>>,
+): StoredUiMod | null {
+  const raw = readThemeFileGuarded(`${directory}/${id}${RECORD_SUFFIX}`, MAX_RECORD_BYTES);
+  const decoded = raw === null ? null : decodeRecord(raw);
+  if (decoded === null || Exit.isFailure(decoded)) return null;
+  const { enabled, approved, pending } = decoded.value;
+  // A proposal's revision is worked out again too, so the file cannot name another one.
+  const current =
+    pending === null
+      ? null
+      : pending.kind === "content"
+        ? pending.version && { ...pending, revision: versionRevision(pending.version) }
+        : approved && {
+            ...pending,
+            version: null,
+            revision: changeRevision(pending.kind, approved),
+          };
+  if (approved === null || approvals[id] === versionRevision(approved)) {
+    return { id, enabled: enabled && approved !== null, approved, pending: current };
+  }
+  return {
+    id,
+    enabled: false,
+    approved: null,
+    pending:
+      current?.kind === "content"
+        ? current
+        : {
+            kind: "content",
+            version: approved,
+            revision: versionRevision(approved),
+            at: "1970-01-01T00:00:00.000Z",
+          },
+  };
+}
+
+/** Reads every mod, skipping files that are not mod records. */
+export const readUiMods = Effect.fn("uiMods.read")(function* (
+  paths: UiModPaths,
   onPathMissing: Effect.Effect<void> = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const entries = yield* Effect.catch(fs.readDirectory(directory), (error) =>
+  const entries = yield* Effect.catch(fs.readDirectory(paths.uiModsDir), (error) =>
     Effect.as(error.reason._tag === "NotFound" ? onPathMissing : Effect.void, []),
   );
-  const names = new Set(entries);
+  const approvals = readApprovals(paths.uiModApprovalsPath);
   const mods: Array<StoredUiMod> = [];
   for (const entry of entries.toSorted()) {
-    const id = entry.slice(0, -MOD_FILE_SUFFIX.length);
-    if (!entry.endsWith(MOD_FILE_SUFFIX) || !isModId(id)) continue;
+    const id = entry.slice(0, -RECORD_SUFFIX.length);
+    if (!entry.endsWith(RECORD_SUFFIX) || !isModId(id)) continue;
     if (mods.length === MAX_MODS) {
-      yield* Effect.logWarning("ignoring mods past the limit", { directory, limit: MAX_MODS });
+      yield* Effect.logWarning("ignoring mods past the limit", { limit: MAX_MODS });
       break;
     }
-    const raw = readThemeFileGuarded(`${directory}/${entry}`, MAX_MOD_FILE_BYTES);
-    const decoded = raw === null ? null : decodeModFile(raw);
-    if (decoded === null || Exit.isFailure(decoded)) {
-      yield* Effect.logWarning("ignoring an unusable mod file", { directory, entry });
-      continue;
-    }
-    mods.push({
-      id,
-      file: decoded.value,
-      imageRevision: findThemeBackground(directory, id, names)?.revision,
-    });
+    const mod = readRecord(paths.uiModsDir, id, approvals);
+    if (mod === null) yield* Effect.logWarning("ignoring an unusable mod file", { entry });
+    else mods.push(mod);
   }
   return mods;
 });
 
-/** One page of a mod, or null when the mod or the page is gone. */
-export function readUiModPage(directory: string, id: UiModId, page: UiModPage): string | null {
-  const raw = readThemeFileGuarded(`${directory}/${id}${MOD_FILE_SUFFIX}`, MAX_MOD_FILE_BYTES);
-  const decoded = raw === null ? null : decodeModFile(raw);
-  return decoded !== null && Exit.isSuccess(decoded) ? (decoded.value[page]?.html ?? null) : null;
+/** The version of a mod with this exact revision, approved or waiting, or null. */
+export function readUiModVersion(
+  paths: UiModPaths,
+  id: UiModId,
+  revision: UiModRevision,
+): UiModVersion | null {
+  const mod = readRecord(paths.uiModsDir, id, readApprovals(paths.uiModApprovalsPath));
+  return (
+    [mod?.approved, mod?.pending?.version].find(
+      (version) => version && versionRevision(version) === revision,
+    ) ?? null
+  );
 }
+
+export const uiModPageHtml = (version: UiModVersion | null, page: UiModPage) =>
+  version?.[page]?.html ?? null;
+
+export const uiModImagePath = (paths: UiModPaths, image: UiModImage) =>
+  `${paths.uiModsDir}/${IMAGES_FOLDER}/${image}`;
+
+/** Whether an image still holds the bytes it is named for. */
+export const isUiModImageIntact = (image: UiModImage, bytes: Uint8Array) =>
+  image.startsWith(`${sha256(bytes)}.`);
 
 const imageExtension = (bytes: Uint8Array) => {
   const head = String.fromCharCode(...bytes.subarray(0, 12));
@@ -153,104 +220,213 @@ const imageExtension = (bytes: Uint8Array) => {
   return head.startsWith("RIFF") && head.slice(8) === "WEBP" ? "webp" : null;
 };
 
-/** Changes to the mods in one folder. The command line uses it without a running server. */
-export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (directory: string) {
+const imagesOf = (mod: Pick<UiModRecord, "approved" | "pending">) =>
+  [mod.approved?.background?.image, mod.pending?.version?.background?.image].filter(
+    (image) => image !== undefined,
+  );
+
+export interface UiModProposeInput {
+  readonly id: UiModId;
+  readonly draft: UiModDraft;
+  /** The background's image. Without it, the one the mod has. */
+  readonly imagePath?: string | undefined;
+  readonly threadId?: ThreadId | undefined;
+}
+
+/**
+ * Changes to the mods in one folder. Agents propose; a person's own switch and delete apply at
+ * once. Approving is not here: only `UiModApprovalWrites` does it.
+ */
+export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: UiModPaths) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
-  const read = readUiMods(directory).pipe(Effect.provideContext(services));
+  const imagesDir = path.join(paths.uiModsDir, IMAGES_FOLDER);
+  const read = readUiMods(paths).pipe(Effect.provideContext(services));
 
+  /** Runs one change at a time, across processes, then drops images nothing uses. */
   const locked = <A>(id: string, change: Effect.Effect<A, UiModError>) =>
-    acquireThemePublishLock(directory, id).pipe(
-      Effect.mapError((cause) => fail(id, NOT_SAVED, cause)),
+    acquireThemePublishLock(paths.uiModsDir, id).pipe(
+      Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
       Effect.andThen(change),
+      Effect.tap(() => removeUnusedImages.pipe(Effect.ignore({ log: true }))),
       Effect.scoped,
       Effect.provideContext(services),
     );
 
-  const write = (id: UiModId, file: UiModFile) =>
-    encodeModFile(file).pipe(
+  const removeUnusedImages = Effect.gen(function* () {
+    const used = new Set<string>((yield* read).flatMap(imagesOf));
+    const stored = yield* fs
+      .readDirectory(imagesDir)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    yield* Effect.forEach(
+      stored.filter((name) => !used.has(name)),
+      (name) => fs.remove(path.join(imagesDir, name), { force: true }),
+      { discard: true },
+    );
+  });
+
+  const write = ({ id, enabled, approved, pending }: StoredUiMod) =>
+    encodeRecord({ format: 1, enabled, approved, pending }).pipe(
       Effect.flatMap((contents) =>
         writeFileStringAtomically({
-          filePath: path.join(directory, `${id}${MOD_FILE_SUFFIX}`),
+          filePath: path.join(paths.uiModsDir, `${id}${RECORD_SUFFIX}`),
           contents,
         }),
       ),
       Effect.provideContext(services),
-      Effect.mapError((cause) => fail(id, NOT_SAVED, cause)),
+      Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
     );
 
-  const removeImages = (id: UiModId, except?: string) =>
-    Effect.forEach(
-      THEME_BACKGROUND_EXTENSIONS.filter((extension) => extension !== except),
-      (extension) => fs.remove(path.join(directory, `${id}.${extension}`), { force: true }),
-      { discard: true },
-    ).pipe(Effect.mapError((cause) => fail(id, NOT_SAVED, cause)));
+  const writeApproval = (id: UiModId, revision: UiModRevision | null) => {
+    const { [id]: _previous, ...others } = readApprovals(paths.uiModApprovalsPath);
+    return encodeApprovals(revision === null ? others : { ...others, [id]: revision }).pipe(
+      Effect.flatMap((contents) =>
+        writeFileStringAtomically({ filePath: paths.uiModApprovalsPath, contents }),
+      ),
+      Effect.provideContext(services),
+      Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
+    );
+  };
+
+  /** Removes a mod and its approval, so the same content would have to be approved again. */
+  const erase = (id: UiModId) =>
+    fs.remove(path.join(paths.uiModsDir, `${id}${RECORD_SUFFIX}`), { force: true }).pipe(
+      Effect.mapError((cause) => uiModFailure(id, "The mod could not be deleted.", cause)),
+      Effect.andThen(writeApproval(id, null)),
+    );
+
+  const find = Effect.fnUntraced(function* (id: UiModId) {
+    const mod = (yield* read).find((candidate) => candidate.id === id);
+    return mod ?? (yield* uiModFailure(id, `There is no mod named "${id}".`));
+  });
+
+  const checkCss = Effect.fnUntraced(function* (
+    id: UiModId,
+    version: UiModVersion,
+    mods: ReadonlyArray<StoredUiMod>,
+  ) {
+    const live = mods.filter((mod) => mod.id !== id).map((mod) => mod.approved?.css);
+    const bytes = [...live, version.css].reduce(
+      (sum, css) => sum + Buffer.byteLength(css ?? ""),
+      0,
+    );
+    if (bytes > MAX_TOTAL_CSS_BYTES) {
+      return yield* uiModFailure(id, "All mods together may hold at most 2 MB of CSS.");
+    }
+  });
 
   const readImage = Effect.fnUntraced(function* (id: UiModId, imagePath: string) {
     if (!path.isAbsolute(imagePath)) {
-      return yield* fail(id, "Pass the background image as an absolute path.");
+      return yield* uiModFailure(id, "Pass the background image as an absolute path.");
     }
-    const info = yield* fs
-      .stat(imagePath)
-      .pipe(Effect.mapError((cause) => fail(id, `${imagePath} could not be read.`, cause)));
+    const unreadable = (cause: unknown) =>
+      uiModFailure(id, `${imagePath} could not be read.`, cause);
+    const info = yield* fs.stat(imagePath).pipe(Effect.mapError(unreadable));
     if (info.type !== "File" || Number(info.size) > MAX_THEME_BACKGROUND_BYTES) {
-      return yield* fail(id, "The background image must be a file of at most 16 MB.");
+      return yield* uiModFailure(id, "The background image must be a file of at most 16 MB.");
     }
-    const bytes = yield* fs
-      .readFile(imagePath)
-      .pipe(Effect.mapError((cause) => fail(id, `${imagePath} could not be read.`, cause)));
+    const bytes = yield* fs.readFile(imagePath).pipe(Effect.mapError(unreadable));
     const extension = imageExtension(bytes);
     if (extension === null) {
-      return yield* fail(id, "The background image must be a PNG, JPEG or WebP file.");
+      return yield* uiModFailure(id, "The background image must be a PNG, JPEG or WebP file.");
     }
-    return { bytes, extension };
+    return { bytes, name: `${sha256(bytes)}.${extension}` as UiModImage };
   });
 
-  const set = Effect.fn("uiMods.set")(function* ({ id, file, imagePath }: UiModSetInput) {
-    if (!file.css?.trim() && !file.background && !file.panel && !file.strip) {
-      return yield* fail(id, "Give the mod at least one of css, background, panel or strip.");
+  const propose = Effect.fn("uiMods.propose")(function* (input: UiModProposeInput) {
+    const { id, draft, imagePath, threadId } = input;
+    if (!draft.css?.trim() && !draft.background && !draft.panel && !draft.strip) {
+      return yield* uiModFailure(id, "Give the mod css, background, panel or strip.");
     }
-    if (file.css !== undefined && themeCssLoadsRemoteFiles(file.css)) {
-      return yield* fail(id, `The mod ${CSS_LOADS_FILES}`);
+    if (draft.css !== undefined && themeCssLoadsRemoteFiles(draft.css)) {
+      return yield* uiModFailure(id, `The mod ${CSS_LOADS_FILES}`);
     }
-    if (imagePath !== undefined && file.background === undefined) {
-      return yield* fail(id, "A background image needs `background` to say where it goes.");
+    if (imagePath !== undefined && draft.background === undefined) {
+      return yield* uiModFailure(id, "A background image needs `background` for its place.");
     }
     const image = imagePath === undefined ? undefined : yield* readImage(id, imagePath);
     return yield* locked(
       id,
       Effect.gen(function* () {
         const mods = yield* read;
-        const others = mods.filter((mod) => mod.id !== id);
         const current = mods.find((mod) => mod.id === id);
-        if (others.length >= MAX_MODS) {
-          return yield* fail(id, `There are already ${MAX_MODS} mods. Delete one first.`);
+        if (current === undefined && mods.length >= MAX_MODS) {
+          return yield* uiModFailure(id, `There are already ${MAX_MODS} mods. Delete one first.`);
         }
-        const css = [...others.map((mod) => mod.file.css), file.css];
-        if (
-          css.reduce((sum, text) => sum + Buffer.byteLength(text ?? ""), 0) > MAX_TOTAL_CSS_BYTES
-        ) {
-          return yield* fail(id, "All mods together may hold at most 2 MB of CSS.");
+        const { background, ...rest } = draft;
+        const imageName =
+          image?.name ??
+          current?.pending?.version?.background?.image ??
+          current?.approved?.background?.image;
+        if (background && imageName === undefined) {
+          return yield* uiModFailure(id, "`background` needs a background image.");
         }
-        if (file.background && !image && current?.imageRevision === undefined) {
-          return yield* fail(id, "`background` needs a background image.");
-        }
+        const version: UiModVersion = {
+          ...rest,
+          ...(background && imageName ? { background: { ...background, image: imageName } } : {}),
+        };
+        yield* checkCss(id, version, mods);
+        const revision = versionRevision(version);
         if (image) {
-          const target = path.join(directory, `${id}.${image.extension}`);
+          const target = uiModImagePath(paths, image.name);
           const staging = `${target}.staging-${process.pid}`;
-          yield* fs.remove(staging, { force: true }).pipe(
+          yield* fs.makeDirectory(imagesDir, { recursive: true }).pipe(
+            Effect.andThen(fs.remove(staging, { force: true })),
             Effect.andThen(fs.writeFile(staging, image.bytes, { flag: "wx" })),
             Effect.andThen(fs.rename(staging, target)),
-            Effect.tapError(() => fs.remove(staging, { force: true }).pipe(Effect.ignore)),
-            Effect.mapError((cause) => fail(id, NOT_SAVED, cause)),
+            Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
           );
-          yield* removeImages(id, image.extension);
         }
-        yield* write(id, file);
-        if (!file.background) yield* removeImages(id);
-        const saved = (yield* read).find((mod) => mod.id === id);
-        return saved ?? (yield* fail(id, NOT_SAVED));
+        // Proposing what is already approved leaves nothing to decide.
+        const settled = current?.approved && versionRevision(current.approved) === revision;
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* write({
+          id,
+          enabled: current?.enabled ?? false,
+          approved: current?.approved ?? null,
+          pending: settled
+            ? null
+            : { kind: "content", version, revision, at, ...(threadId ? { threadId } : {}) },
+        });
+        return { revision, waits: !settled };
+      }),
+    );
+  });
+
+  const proposeChange = Effect.fn("uiMods.proposeChange")(function* (input: {
+    readonly id: UiModId;
+    readonly kind: Exclude<UiModChangeKind, "content">;
+    readonly threadId?: ThreadId | undefined;
+  }) {
+    const { id, kind, threadId } = input;
+    return yield* locked(
+      id,
+      Effect.gen(function* () {
+        const mod = yield* find(id);
+        if (mod.approved === null) {
+          // Nobody ever saw it, so taking the proposal back needs no one's agreement.
+          if (kind !== "delete") {
+            return yield* uiModFailure(id, "The mod is still waiting to be approved.");
+          }
+          yield* erase(id);
+          return { waits: false };
+        }
+        const settled = kind !== "delete" && mod.enabled === (kind === "on");
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* write({
+          ...mod,
+          pending: settled
+            ? null
+            : {
+                kind,
+                version: null,
+                revision: changeRevision(kind, mod.approved),
+                at,
+                ...(threadId ? { threadId } : {}),
+              },
+        });
+        return { waits: !settled };
       }),
     );
   });
@@ -262,50 +438,62 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (directory
     yield* locked(
       input.id ?? "all",
       Effect.gen(function* () {
-        const mods = yield* read;
-        if (input.id !== undefined && !mods.some((mod) => mod.id === input.id)) {
-          return yield* fail(input.id, `There is no mod named "${input.id}".`);
+        const mods = input.id === undefined ? yield* read : [yield* find(input.id)];
+        if (input.id !== undefined && input.enabled && mods[0]?.approved === null) {
+          return yield* uiModFailure(input.id, "Review the mod before turning it on.");
         }
         yield* Effect.forEach(
-          mods.filter(
-            ({ id, file }) =>
-              (input.id === undefined || id === input.id) && file.enabled !== input.enabled,
-          ),
-          ({ id, file }) => write(id, { ...file, enabled: input.enabled }),
+          mods.filter((mod) => mod.approved !== null && mod.enabled !== input.enabled),
+          (mod) => write({ ...mod, enabled: input.enabled }),
           { discard: true },
         );
       }),
     );
   });
 
-  const remove = Effect.fn("uiMods.delete")(function* (id: UiModId) {
-    yield* locked(
-      id,
-      fs.remove(path.join(directory, `${id}${MOD_FILE_SUFFIX}`), { force: true }).pipe(
-        Effect.mapError((cause) => fail(id, "The mod could not be deleted.", cause)),
-        Effect.andThen(removeImages(id)),
-      ),
-    );
-  });
+  const remove = Effect.fn("uiMods.delete")((id: UiModId) => locked(id, erase(id)));
 
-  return { set, setEnabled, delete: remove };
+  return {
+    propose,
+    proposeChange,
+    setEnabled,
+    delete: remove,
+    /** For `UiModApprovalWrites` alone. */
+    internals: { locked, read, find, write, writeApproval, erase, checkCss },
+  };
 });
 
+export type UiModStore = Effect.Success<ReturnType<typeof makeUiModStore>>;
+
+export class UiModService extends Context.Service<
+  UiModService,
+  Pick<UiModStore, "propose" | "proposeChange" | "setEnabled" | "delete"> & {
+    readonly list: Effect.Effect<ReadonlyArray<StoredUiMod>>;
+    /** Runs a change to the store, then tells clients about it. */
+    readonly change: <A>(
+      run: (store: UiModStore) => Effect.Effect<A, UiModError>,
+    ) => Effect.Effect<A, UiModError>;
+    /** Emits the current mods first, then every change. */
+    readonly streamChanges: Stream.Stream<ReadonlyArray<StoredUiMod>>;
+  }
+>()("t3/uiMods/UiModService") {}
+
 const make = Effect.gen(function* () {
-  const { uiModsDir } = yield* ServerConfig.ServerConfig;
+  const paths: UiModPaths = yield* ServerConfig.ServerConfig;
+  const { uiModsDir } = paths;
   const fs = yield* FileSystem.FileSystem;
-  const store = yield* makeUiModStore(uiModsDir);
+  const store = yield* makeUiModStore(paths);
   const changes = yield* PubSub.sliding<{ seq: number; mods: ReadonlyArray<StoredUiMod> }>(1);
   const published = yield* Ref.make<{ seq: number; mods: ReadonlyArray<StoredUiMod> }>({
     seq: 0,
     mods: [],
   });
   const pathMissing = yield* Ref.make(false);
-  const refreshing = yield* Semaphore.make(1);
+  // Changes and reads take turns, so clients never see a change half made.
+  const turns = yield* Semaphore.make(1);
 
-  // One at a time, so a slow older read cannot be published after a newer one.
   const refresh = Effect.gen(function* () {
-    const mods = yield* readUiMods(uiModsDir, Ref.set(pathMissing, true)).pipe(
+    const mods = yield* readUiMods(paths, Ref.set(pathMissing, true)).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
     );
     const previous = yield* Ref.get(published);
@@ -314,10 +502,14 @@ const make = Effect.gen(function* () {
     yield* Ref.set(published, next);
     yield* PubSub.publish(changes, next);
     return next;
-  }).pipe(refreshing.withPermits(1));
+  });
+  const refreshed = refresh.pipe(turns.withPermits(1));
+
+  const change: UiModService["Service"]["change"] = (run) =>
+    run(store).pipe(Effect.ensuring(refresh), turns.withPermits(1));
 
   yield* fs.makeDirectory(uiModsDir, { recursive: true }).pipe(Effect.ignoreCause({ log: true }));
-  yield* refresh;
+  yield* refreshed;
   yield* watchDirectoryPath(
     uiModsDir,
     fs.watch(uiModsDir).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true })),
@@ -325,22 +517,26 @@ const make = Effect.gen(function* () {
   ).pipe(
     // A save emits several events, and the first can come before the content is flushed.
     Stream.debounce(Duration.millis(100)),
-    Stream.runForEach(() => refresh.pipe(Effect.ignoreCause({ log: true }))),
+    Stream.runForEach(() => refreshed.pipe(Effect.ignoreCause({ log: true }))),
     Effect.ignoreCause({ log: true }),
     Effect.forkScoped,
   );
 
   return UiModService.of({
-    list: Effect.map(refresh, ({ mods }) => mods),
-    set: Effect.fn("UiModService.set")((input) => store.set(input).pipe(Effect.tap(refresh))),
-    setEnabled: Effect.fn("UiModService.setEnabled")((input) =>
-      store.setEnabled(input).pipe(Effect.tap(refresh)),
+    list: Effect.map(refreshed, ({ mods }) => mods),
+    change,
+    propose: Effect.fn("UiModService.propose")((input) => change((mods) => mods.propose(input))),
+    proposeChange: Effect.fn("UiModService.proposeChange")((input) =>
+      change((mods) => mods.proposeChange(input)),
     ),
-    delete: Effect.fn("UiModService.delete")((id) => store.delete(id).pipe(Effect.tap(refresh))),
+    setEnabled: Effect.fn("UiModService.setEnabled")((input) =>
+      change((mods) => mods.setEnabled(input)),
+    ),
+    delete: Effect.fn("UiModService.delete")((id) => change((mods) => mods.delete(id))),
     streamChanges: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
-        const snapshot = yield* refresh;
+        const snapshot = yield* refreshed;
         return Stream.concat(
           Stream.make(snapshot.mods),
           Stream.fromSubscription(subscription).pipe(

@@ -2219,6 +2219,16 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    reviewUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:review",
+      tag: WS_METHODS.uiModsReview,
+    }),
+    decideUiMod: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:ui-mod:decide",
+      tag: WS_METHODS.uiModsDecide,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     deleteUiMod: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:ui-mod:delete",
       tag: WS_METHODS.uiModsDelete,

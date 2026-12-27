@@ -1,6 +1,8 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { UiModError, UiModVersion } from "@t3tools/contracts/uiMod";
 import { UI_MOD_GUIDE } from "@t3tools/shared/uiMods";
 import * as Effect from "effect/Effect";
+import * as Struct from "effect/Struct";
 
 import * as UiAudit from "../../../uiAudit/UiAudit.ts";
 import * as UiMods from "../../../uiMods.ts";
@@ -10,9 +12,20 @@ import { UiAuditToolkit, UiModsToolkit } from "./tools.ts";
 
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
+const refusal = ({ message }: UiModError) => refused(message);
 
-const partsOf = ({ file }: UiMods.StoredUiMod) =>
-  (["panel", "strip", "css", "background"] as const).filter((part) => file[part] !== undefined);
+const draftOf = ({ background, ...rest }: UiModVersion) => ({
+  ...rest,
+  ...(background === undefined ? {} : { background: Struct.omit(background, ["image"]) }),
+});
+
+const partsOf = (version: UiModVersion | null | undefined) =>
+  (["panel", "strip", "css", "background"] as const).filter(
+    (part) => version?.[part] !== undefined,
+  );
+
+const WAITING =
+  "The user has to approve this in T3 Code: in this thread, or in Settings > Mods. Tell them it is waiting. Do not say it is on.";
 
 export const layer = McpToolAccess.toLayer(UiModsToolkit, {
   t3_mods_read: McpToolAccess.reads(({ id }) =>
@@ -22,40 +35,47 @@ export const layer = McpToolAccess.toLayer(UiModsToolkit, {
       if (id !== undefined && found === undefined) {
         return yield* refused(`There is no mod named "${id}".`);
       }
+      const newest = found?.pending?.version ?? found?.approved;
       return {
-        mods: mods.map((mod) => ({
-          id: mod.id,
-          name: mod.file.name,
-          enabled: mod.file.enabled,
-          parts: partsOf(mod),
-        })),
-        ...(found === undefined ? {} : { mod: found.file }),
+        mods: mods.map(({ approved, pending, ...mod }) => {
+          const version = pending?.version ?? approved;
+          return {
+            id: mod.id,
+            name: version?.name ?? mod.id,
+            shown: mod.enabled,
+            ...(pending === null ? {} : { waiting: pending.kind }),
+            parts: partsOf(version),
+          };
+        }),
+        ...(newest ? { mod: draftOf(newest) } : {}),
         guide: UI_MOD_GUIDE,
       };
     }),
   ),
-  t3_mod_set: McpToolAccess.writesEnvironment(({ id, backgroundImage, ...file }, check) =>
+  t3_mod_set: McpToolAccess.writesEnvironment(({ id, backgroundImage, ...draft }, check) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const mods = yield* UiMods.UiModService;
       yield* check;
-      yield* mods
-        .set({ id, file, imagePath: backgroundImage })
-        .pipe(Effect.mapError(({ message }) => refused(message)));
+      const { waits } = yield* mods
+        .propose({ id, draft, imagePath: backgroundImage, threadId: scope.thread?.threadId })
+        .pipe(Effect.mapError(refusal));
       return {
         id,
-        enabled: file.enabled,
-        next: file.enabled
-          ? "On in every connected client. Check it with t3_ui_audit."
-          : "Saved as a draft. Check it with t3_ui_audit and `mods`, then set it with enabled: true.",
+        waitsForApproval: waits,
+        next: waits ? WAITING : "This is what the user already approved, so nothing changed.",
       };
     }),
   ),
-  t3_mod_delete: McpToolAccess.writesEnvironment(({ id }, check) =>
+  t3_mod_change: McpToolAccess.writesEnvironment(({ id, change }, check) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const mods = yield* UiMods.UiModService;
       yield* check;
-      yield* mods.delete(id).pipe(Effect.mapError(({ message }) => refused(message)));
-      return { id };
+      const { waits } = yield* mods
+        .proposeChange({ id, kind: change, threadId: scope.thread?.threadId })
+        .pipe(Effect.mapError(refusal));
+      return { id, waitsForApproval: waits, next: waits ? WAITING : "Done." };
     }),
   ),
 });
@@ -73,7 +93,7 @@ export const layerAudit = McpToolAccess.toLayer(UiAuditToolkit, {
       }
       const width = input.width ?? 1280;
       const height = input.height ?? 800;
-      const { png, findings, consoleMessages } = yield* (yield* UiAudit.UiAudit)
+      const { png, ...result } = yield* (yield* UiAudit.UiAudit)
         .run({
           view,
           threadId: scope.thread?.threadId,
@@ -89,8 +109,7 @@ export const layerAudit = McpToolAccess.toLayer(UiAuditToolkit, {
           ),
         );
       return {
-        findings,
-        consoleMessages,
+        ...result,
         note: AUDIT_NOTE,
         screenshot: { mimeType: "image/png" as const, data: png, width, height },
       };

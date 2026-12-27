@@ -1,8 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { uiModThreadContext } from "@t3tools/client-runtime/ui-mods";
+import {
+  newestUiModVersion,
+  pendingUiMods,
+  uiModThreadContext,
+} from "@t3tools/client-runtime/ui-mods";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { UiModId, UiModPage } from "@t3tools/contracts/uiMod";
+import type { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
 import { readUiModInsertText, uiModThreadContextMessage } from "@t3tools/shared/uiMods";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -11,32 +17,40 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
-import { useShownUiMods } from "../../state/uiMods.ts";
+import { useShownUiMods, useUiMods } from "../../state/uiMods.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { appendComposerText } from "./Composer.tsx";
 import { HtmlRenderFrame, PageUnavailable, useHtmlRenderPage } from "./HtmlRender.tsx";
 
+const NO_THREAD_ATOM = Atom.make(null);
+
 /**
  * A mod's page. The caller keys it by revision. A page cannot write in the message box itself:
  * what it offers waits behind a button of the app's.
  */
-function UiModPageView(props: {
-  readonly threadRef: ScopedThreadRef;
+export function UiModPageView(props: {
+  readonly environmentId: EnvironmentId;
+  /** Null in a review, where a page learns nothing and may not act. */
+  readonly threadRef: ScopedThreadRef | null;
   readonly modId: UiModId;
+  readonly revision: UiModRevision;
   readonly page: UiModPage;
   readonly onInserted?: () => void;
 }) {
   const m = useMessages();
   const colors = useTheme();
-  const { environmentId } = props.threadRef;
+  const { environmentId, threadRef } = props;
   const page = useHtmlRenderPage(environmentId, {
     _tag: "ui-mod-page",
     modId: props.modId,
+    revision: props.revision,
     page: props.page,
   });
   const [offered, setOffered] = useState<string | null>(null);
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom(props.threadRef));
+  const thread = useAtomValue(
+    threadRef === null ? NO_THREAD_ATOM : environmentThreadShells.threadShellAtom(threadRef),
+  );
   const project = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
   if (page.uri === null) {
     return page.failed ? <PageUnavailable onReload={page.reload} /> : null;
@@ -59,7 +73,7 @@ function UiModPageView(props: {
           if (text !== undefined) setOffered(text);
         }}
       />
-      {offered === null ? null : (
+      {offered === null || threadRef === null ? null : (
         <Pressable
           layout={{
             position: "absolute",
@@ -72,7 +86,7 @@ function UiModPageView(props: {
           }}
           style={{ background: colors.card, cornerRadius: 10 }}
           onPress={() => {
-            appendComposerText(props.threadRef, offered);
+            appendComposerText(threadRef, offered);
             setOffered(null);
             props.onInserted?.();
           }}
@@ -90,14 +104,46 @@ function UiModPageView(props: {
   );
 }
 
-/** The strips of the mods that are on, above the message box. */
+/** Above the message box: edits waiting for the user, then the strips of the mods that are on. */
 export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
-  return useShownUiMods(props.threadRef.environmentId).map(({ id, strip }) =>
-    strip ? (
-      <View key={`${id}:${strip.revision}`} layout={{ height: strip.height, marginBottom: 8 }}>
-        <UiModPageView threadRef={props.threadRef} modId={id} page="strip" />
-      </View>
-    ) : null,
+  const m = useMessages();
+  const colors = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { environmentId, threadId } = props.threadRef;
+  const pending = pendingUiMods(useUiMods(environmentId), threadId);
+  return (
+    <>
+      {pending.map((mod) => (
+        <Pressable
+          key={mod.id}
+          layout={{ padding: 12, marginBottom: 8, gap: 2 }}
+          style={{ background: colors.card, cornerRadius: 12 }}
+          onPress={() => navigation.push("UiModReview", { environmentId, modId: mod.id })}
+        >
+          <Text fontSize={15} color={colors.foreground}>
+            {m(
+              msg`${{ name: newestUiModVersion(mod)?.name ?? mod.id }} is waiting for your approval`,
+            )}
+          </Text>
+          <Text fontSize={13} color={colors.muted}>
+            {m(msg("Tap to review"))}
+          </Text>
+        </Pressable>
+      ))}
+      {useShownUiMods(environmentId).map(({ id, revision, strip }) =>
+        strip ? (
+          <View key={`${id}:${strip.page}`} layout={{ height: strip.height, marginBottom: 8 }}>
+            <UiModPageView
+              environmentId={environmentId}
+              threadRef={props.threadRef}
+              modId={id}
+              revision={revision}
+              page="strip"
+            />
+          </View>
+        ) : null,
+      )}
+    </>
   );
 }
 
@@ -111,12 +157,15 @@ export function ThreadUiModScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const panel = useShownUiMods(params.environmentId).find(({ id }) => id === params.modId)?.panel;
+  const mod = useShownUiMods(params.environmentId).find(({ id }) => id === params.modId);
+  const panel = mod?.panel;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {panel ? (
         <UiModPageView
-          key={panel.revision}
+          key={panel.page}
+          environmentId={params.environmentId}
+          revision={mod.revision}
           threadRef={threadRef}
           modId={params.modId}
           page="panel"

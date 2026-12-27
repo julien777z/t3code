@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts/assets";
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentThemeId } from "@t3tools/contracts/server";
-import { UiModId, UiModPage } from "@t3tools/contracts/uiMod";
+import { UiModId, UiModPage, UiModRevision } from "@t3tools/contracts/uiMod";
 import {
   hostPreviewMimeTypeFromExtension,
   isWorkspaceAudioPreviewPath,
@@ -50,7 +50,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
-import { readUiModPage } from "../uiMods.ts";
+import * as UiMods from "../uiMods.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -196,12 +196,14 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("ui-mod-background"),
     modId: UiModId,
+    revision: UiModRevision,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
     version: Schema.Literal(1),
     kind: Schema.Literal("ui-mod-page"),
     modId: UiModId,
+    revision: UiModRevision,
     page: UiModPage,
     expiresAt: Schema.Number,
   }),
@@ -954,14 +956,14 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
     }
     // Mods go to every client too, so any client may read their images and pages.
     case "ui-mod-background": {
-      const { modId } = input.resource;
-      claims = { version: 1, kind: "ui-mod-background", modId, expiresAt };
+      const { modId, revision } = input.resource;
+      claims = { version: 1, kind: "ui-mod-background", modId, revision, expiresAt };
       fileName = `${modId}-background`;
       break;
     }
     case "ui-mod-page": {
-      const { modId, page } = input.resource;
-      claims = { version: 1, kind: "ui-mod-page", modId, page, expiresAt };
+      const { modId, revision, page } = input.resource;
+      claims = { version: 1, kind: "ui-mod-page", modId, revision, page, expiresAt };
       fileName = `${modId}-${page}.html`;
       break;
     }
@@ -1134,27 +1136,37 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   }
 
   if (claims.kind === "ui-mod-page") {
-    const { uiModsDir } = yield* ServerConfig.ServerConfig;
-    const html = readUiModPage(uiModsDir, claims.modId, claims.page);
+    const config = yield* ServerConfig.ServerConfig;
+    const version = UiMods.readUiModVersion(config, claims.modId, claims.revision);
+    const html = UiMods.uiModPageHtml(version, claims.page);
     return html === null ? null : ({ kind: "ui-mod-page", html } satisfies ResolvedAsset);
   }
 
-  if (claims.kind === "environment-theme-background" || claims.kind === "ui-mod-background") {
+  if (claims.kind === "ui-mod-background") {
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
-    const [directory, id] =
-      claims.kind === "ui-mod-background"
-        ? [config.uiModsDir, claims.modId]
-        : [config.environmentThemesDir, claims.themeId];
-    // The directory may be a symlink; openMediaFile refuses any path that is not canonical.
-    const realDirectory = yield* fileSystem
-      .realPath(directory)
+    const image = UiMods.readUiModVersion(config, claims.modId, claims.revision)?.background?.image;
+    if (image === undefined) return null;
+    const bytes = yield* fileSystem
+      .readFile(UiMods.uiModImagePath(config, image))
       .pipe(Effect.orElseSucceed(() => null));
-    const background = realDirectory === null ? null : findThemeBackground(realDirectory, id);
+    if (bytes === null || !UiMods.isUiModImageIntact(image, bytes)) return null;
+    const type = image.endsWith(".jpg") ? "jpeg" : image.slice(image.lastIndexOf(".") + 1);
+    return { kind: "bytes", bytes, mimeType: `image/${type}` } satisfies ResolvedAsset;
+  }
+
+  if (claims.kind === "environment-theme-background") {
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // The themes directory may be a symlink; openMediaFile refuses any path that is not canonical.
+    const themesDir = yield* fileSystem
+      .realPath(config.environmentThemesDir)
+      .pipe(Effect.orElseSucceed(() => null));
+    const background = themesDir === null ? null : findThemeBackground(themesDir, claims.themeId);
     if (background === null) return null;
     const file = yield* openMediaFile(background.path).pipe(
       Effect.tapError((cause) =>
-        Effect.logError("Failed to open a published background.", { path: background.path, cause }),
+        Effect.logError("Failed to open theme background.", { path: background.path, cause }),
       ),
       Effect.orElseSucceed(() => null),
     );

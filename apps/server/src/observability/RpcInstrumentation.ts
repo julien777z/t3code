@@ -138,6 +138,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.homeWidgetsApplyEdits]: "homeWidgets",
   [WS_METHODS.uiModsSetEnabled]: "uiMods",
   [WS_METHODS.uiModsDelete]: "uiMods",
+  [WS_METHODS.uiModsReview]: "uiMods",
+  [WS_METHODS.uiModsDecide]: "uiMods",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",
