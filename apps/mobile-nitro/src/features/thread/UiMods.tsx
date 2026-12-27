@@ -22,6 +22,10 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { appendComposerText } from "./Composer.tsx";
 import { HtmlRenderFrame, PageUnavailable, useHtmlRenderPage } from "./HtmlRender.tsx";
+import { UiModDrawn } from "./UiModDrawn.tsx";
+import { UiModSignals } from "./UiModSignals.tsx";
+
+const HEADER_ROW = { place: "header" } as const;
 
 const NO_THREAD_ATOM = Atom.make(null);
 
@@ -121,6 +125,11 @@ export function UiModStrips(props: { readonly threadRef: ScopedThreadRef }) {
   const pending = pendingUiMods(useUiMods(environmentId), threadId);
   return (
     <>
+      <UiModSignals threadRef={props.threadRef} />
+      {/* The app's header has no room of its own for it. */}
+      <UiModDrawn threadRef={props.threadRef} row={HEADER_ROW}>
+        {null}
+      </UiModDrawn>
       {pending.map((mod) => (
         <Pressable
           key={mod.id}

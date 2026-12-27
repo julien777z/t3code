@@ -187,6 +187,7 @@ import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
+import { UiModDrawn } from "../../uiMods/UiModDrawn";
 import { serverEnvironment } from "../../state/server";
 
 function timelineListStateFor(identity: string): {
@@ -2173,6 +2174,7 @@ function getItemType(item: MessagesTimelineRow) {
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const { threadRef } = use(TimelineRowCtx);
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2249,9 +2251,17 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
-      {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
-      {row.kind === "message" && row.message.role === "assistant" ? (
-        <AssistantTimelineRow row={row} />
+      {row.kind === "message" ? (
+        <UiModDrawn
+          threadRef={threadRef}
+          row={row.message.streaming ? null : { place: "message", messageId: row.message.id }}
+        >
+          {row.message.role === "user" ? (
+            <UserMessageRow row={row} />
+          ) : row.message.role === "assistant" ? (
+            <AssistantTimelineRow row={row} />
+          ) : null}
+        </UiModDrawn>
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}

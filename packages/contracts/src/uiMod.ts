@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  MessageId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 
 export const UiModId = Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,47})$/));
 export type UiModId = typeof UiModId.Type;
@@ -220,11 +226,11 @@ export type UiModCallResult = typeof UiModCallResult.Type;
 export const UiModDrawInput = Schema.Struct({
   threadId: ThreadId,
   rows: Schema.Array(
-    Schema.Struct({
-      place: UiModPlace,
-      /** The tool call or message. Without it, the thread's header. */
-      itemId: Schema.optional(TurnItemId),
-    }),
+    Schema.Union([
+      Schema.Struct({ place: Schema.Literal("tool"), itemId: TurnItemId }),
+      Schema.Struct({ place: Schema.Literal("message"), messageId: MessageId }),
+      Schema.Struct({ place: Schema.Literal("header") }),
+    ]),
   ).check(Schema.isMaxLength(50)),
 });
 export type UiModDrawInput = typeof UiModDrawInput.Type;

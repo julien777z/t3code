@@ -95,6 +95,7 @@ import {
   thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
+import { UiModDrawn } from "../../uiMods/UiModDrawn";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET = Atom.make(null);
@@ -351,7 +352,19 @@ function rowRelatedThreads(
   return reference ? [reference] : [];
 }
 
+/** A finished tool call, with what mods draw around it or in its place. */
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
+  const { threadRef } = use(TimelineRowCtx);
+  const item = props.workEntry.projectedItem?.item;
+  const isFinished = item?.status === "completed" || item?.status === "failed";
+  return (
+    <UiModDrawn threadRef={threadRef} row={isFinished ? { place: "tool", itemId: item.id } : null}>
+      <OwnWorkEntryRow {...props} />
+    </UiModDrawn>
+  );
+});
+
+const OwnWorkEntryRow = memo(function OwnWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
