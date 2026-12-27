@@ -18,6 +18,7 @@ import {
   getThreadListNewBranchMenuTitle,
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
+import { ThreadListImageContext } from "./UiModBackground";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -71,6 +72,7 @@ import {
   useState,
   type ComponentProps,
   type ReactNode,
+  use,
 } from "react";
 import {
   Platform,
@@ -270,6 +272,25 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
 // Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
 const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
 const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
+/** A row's surface, or none over a mod's image. A selected row keeps its color. */
+function useThreadListRowAppearance(...input: Parameters<typeof getThreadListRowAppearance>) {
+  const appearance = getThreadListRowAppearance(...input);
+  if (!use(ThreadListImageContext)) return appearance;
+  const [, , selected] = input;
+  const clear = { backgroundColor: "transparent" };
+  return {
+    ...appearance,
+    className: undefined,
+    swipeBackgroundColor: "transparent",
+    ...(selected
+      ? {}
+      : {
+          style: { ...appearance.style, ...clear },
+          cardStyle: { ...appearance.cardStyle, ...clear },
+        }),
+  };
+}
+
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const FADED_CARD_STYLE = { opacity: 0.55 } as const;
@@ -1265,7 +1286,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected ?? false;
-  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = useThreadListRowAppearance(theme, sidebarPane, selected);
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
@@ -1621,7 +1642,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const grouped = props.outline !== undefined;
-  const rowAppearance = getThreadListRowAppearance(theme, sidebarPane, selected);
+  const rowAppearance = useThreadListRowAppearance(theme, sidebarPane, selected);
 
   const swipeContainerStyle =
     grouped && rowAppearance.swipeContainerStyle

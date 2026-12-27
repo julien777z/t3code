@@ -1456,7 +1456,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 },
               })}
         />
-        <UiModBackground environmentId={environmentId} />
+        <UiModBackground environmentId={environmentId} area="conversation" />
         <ThreadTimelinePane
           threadRef={threadRef}
           guestShare={guestShare}

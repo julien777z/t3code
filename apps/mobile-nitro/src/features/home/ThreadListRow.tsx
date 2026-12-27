@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { threadListImageAtom } from "../../state/uiMods.ts";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -322,6 +324,9 @@ export interface ThreadRowTone {
   /** Set on a selected sidebar row, where it replaces every status color. */
   readonly status: string | null;
 }
+
+/** A row over a mod's image. */
+export const OVER_IMAGE_STYLE = { background: "transparent", cornerRadius: SIDEBAR_ROW_RADIUS };
 
 function buildThemeRowStyles(theme: Theme) {
   const screenTone: ThreadRowTone = {
@@ -1864,13 +1869,18 @@ function ThreadListRowView(props: ThreadRowData) {
       body
     );
 
+  const overImage = useAtomValue(threadListImageAtom) !== null;
   const background = sidebarPane
     ? rowSelected
       ? rowStyles.sidebarSelectedBg
-      : rowStyles.sidebarBg
+      : overImage
+        ? OVER_IMAGE_STYLE
+        : rowStyles.sidebarBg
     : rowSelected
       ? rowStyles.selectedBg
-      : rowStyles.screenBg;
+      : overImage
+        ? OVER_IMAGE_STYLE
+        : rowStyles.screenBg;
   const rowContent = (
     <>
       {outline?.color ? (
@@ -1929,7 +1939,13 @@ function ThreadListRowView(props: ThreadRowData) {
       compact={variant !== "card"}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${canSwipe}:${customButtons?.primary}:${customButtons?.secondary}`}
       background={
-        sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
+        context.selected && !sidebarPane
+          ? theme.splitSelection
+          : overImage
+            ? "transparent"
+            : sidebarPane
+              ? theme.drawer
+              : theme.screen
       }
       {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
       onAction={(id) => {

@@ -1,4 +1,4 @@
-import { uiModConversationBackground } from "@t3tools/client-runtime/ui-mods";
+import { uiModAreaBackground } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Image, View } from "nitro-ui-renderer";
 
@@ -9,13 +9,14 @@ import { useTheme } from "../../ui/theme.ts";
 
 const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
 
-/**
- * A mod's image behind the conversation, under a veil of the screen's own color. The thread list
- * has none: its rows are opaque, so that their swipe actions stay hidden behind them.
- */
-export function UiModBackground(props: { readonly environmentId: EnvironmentId }) {
+/** A mod's image behind an area, under a veil of the surface's own color. */
+export function UiModBackground(props: {
+  readonly environmentId: EnvironmentId;
+  readonly area: "conversation" | "sidebar";
+  readonly surface?: string;
+}) {
   const theme = useTheme();
-  const background = uiModConversationBackground(useShownUiMods(props.environmentId));
+  const background = uiModAreaBackground(useShownUiMods(props.environmentId), props.area);
   const asset = useAssetUrlState(
     background === null ? null : props.environmentId,
     background === null
@@ -35,7 +36,10 @@ export function UiModBackground(props: { readonly environmentId: EnvironmentId }
         resizeMode={background.fit === "contain" ? "contain" : "cover"}
         layout={FILL}
       />
-      <View layout={FILL} style={{ background: theme.screen, opacity: background.dim }} />
+      <View
+        layout={FILL}
+        style={{ background: props.surface ?? theme.screen, opacity: background.dim }}
+      />
     </View>
   );
 }

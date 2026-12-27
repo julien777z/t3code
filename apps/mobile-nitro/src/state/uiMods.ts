@@ -14,7 +14,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
-const shownUiModsAtom = Atom.family((environmentId: EnvironmentId) =>
+export const shownUiModsAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) =>
     shownUiMods(get(serverEnvironment.configValueAtom(environmentId))?.uiMods),
   ).pipe(Atom.withLabel(`nitro-ui-mods:shown:${environmentId}`)),
@@ -24,6 +24,12 @@ const shownUiModsAtom = Atom.family((environmentId: EnvironmentId) =>
 export function useShownUiMods(environmentId: EnvironmentId) {
   return useAtomValue(shownUiModsAtom(environmentId));
 }
+
+/** The environment whose mod image is behind the thread list, whose rows then have no surface. */
+export const threadListImageAtom = Atom.make<EnvironmentId | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro-ui-mods:thread-list-image"),
+);
 
 const NO_MODS: ReadonlyArray<UiMod> = [];
 

@@ -1,6 +1,9 @@
+import { threadListEnvironment, uiModAreaBackground } from "@t3tools/client-runtime/ui-mods";
+import { shownUiModsAtom, threadListImageAtom } from "../../state/uiMods.ts";
+import { UiModBackground } from "../thread/UiModBackground.tsx";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { foldSearchText } from "@t3tools/shared/path";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -1462,6 +1465,18 @@ function ChatsContent() {
   useLayoutEffect(() => spacing?.subscribe(), [spacing]);
   const gap = spacing === null ? 0 : shelfGap;
   const renderers = spacing?.renderers ?? chatRenderers;
+  const imageEnvironment = threadListEnvironment(
+    environmentFilter === "all" ? null : environmentFilter,
+    filterEnvironments,
+  );
+  const hasImage = useAtomValue(
+    shownUiModsAtom(imageEnvironment),
+    (mods) => uiModAreaBackground(mods, "sidebar") !== null,
+  );
+  const listImage = hasImage ? imageEnvironment : null;
+  const setListImage = useAtomSet(threadListImageAtom);
+  // Rows render in the native list's own trees, where a React context does not reach.
+  useLayoutEffect(() => setListImage(listImage), [listImage, setListImage]);
   const chatsList = useMemo(
     () => (
       <List
@@ -1899,7 +1914,16 @@ function ChatsContent() {
         railCompose
       />
       {hasAnyThreads ? (
-        chatsList
+        <View layout={{ flex: 1 }}>
+          {listImage === null ? null : (
+            <UiModBackground
+              environmentId={listImage}
+              area="sidebar"
+              surface={inSidebar ? theme.drawer : theme.screen}
+            />
+          )}
+          {chatsList}
+        </View>
       ) : (
         <HomeEmptyState
           title={emptyState.title}

@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   UiMod,
   UiModId,
@@ -82,12 +82,13 @@ export function uiModThreadContext(
   };
 }
 
-/** The image behind a phone's conversation. */
-export function uiModConversationBackground(
+/** The image behind an area on a phone. `app` is behind both. */
+export function uiModAreaBackground(
   mods: ReadonlyArray<ShownUiMod>,
+  area: "conversation" | "sidebar",
 ): (NonNullable<UiModView["background"]> & Pick<ShownUiMod, "id" | "revision">) | null {
   const mod = mods.findLast(
-    ({ background }) => background?.area === "conversation" || background?.area === "app",
+    ({ background }) => background?.area === area || background?.area === "app",
   );
   return mod?.background ? { ...mod.background, id: mod.id, revision: mod.revision } : null;
 }
@@ -235,3 +236,10 @@ export function uiModReviewImages({ approved, pending }: Pick<UiMod, "approved" 
     { when: replaces ? ("after" as const) : ("new" as const), revision: next.revision },
   ];
 }
+
+/** Whose image a thread list shows: the environment it is narrowed to, or the only one there is. */
+export const threadListEnvironment = (
+  selected: EnvironmentId | null,
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+): EnvironmentId | null =>
+  selected ?? (environments.length === 1 ? environments[0]!.environmentId : null);

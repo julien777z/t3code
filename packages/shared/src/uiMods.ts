@@ -111,7 +111,7 @@ export const UI_MOD_GUIDE = [
   "- `panel`: { title, html }, a page in a tab of the right panel. On phones it opens from the thread's menu.",
   "- `strip`: { html, height }, a page above the message box, 32 to 240 pixels tall.",
   "- `css`: tweaks for web and desktop. Phones ignore it.",
-  "- `background`: { area: app | conversation | sidebar, fit: cover | contain | tile, dim }, with `backgroundImage`, the absolute path of a PNG, JPEG or WebP of up to 16 MB. `dim` runs from 0 to 1 and lays the theme's color over the image. Start at 0.7 so text stays readable. Phones show `app` and `conversation` behind the conversation only, and never `sidebar`.",
+  "- `background`: { area: app | conversation | sidebar, fit: cover | contain | tile, dim }, with `backgroundImage`, the absolute path of a PNG, JPEG or WebP of up to 16 MB. `dim` runs from 0 to 1 and lays the theme's color over the image. Start at 0.7 so text stays readable. On phones `sidebar` is the thread list, where it shows for the environment the list is narrowed to, or the only one.",
   "- `code`: an ES module that runs on the server, for reacting to and changing what happens. See Code below.",
   "",
   "Pages are self-contained HTML: inline <style> and <script>, images and fonts as data: URIs. They cannot load files, call the network or submit forms. Use the theme's variables, such as var(--background), var(--foreground), var(--muted-foreground), var(--border) and var(--primary), never fixed colors. Leave html and body without a background.",
