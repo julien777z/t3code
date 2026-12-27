@@ -12,7 +12,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
-import type { SettingsRoutes } from "../../routes.ts";
+import type { DetailRoutes, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -58,7 +58,8 @@ async function report(pending: Promise<AtomCommandResult<unknown, unknown>>) {
 function EnvironmentMods(props: { readonly target: SettingsTarget }) {
   const m = useMessages();
   const { environmentId } = props.target;
-  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const navigation =
+    useNavigation<StackNavigationProp<SettingsRoutes & Pick<DetailRoutes, "UiModReview">>>();
   const mods = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.uiMods;
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const setEnabled = (enabled: boolean, id?: string) =>

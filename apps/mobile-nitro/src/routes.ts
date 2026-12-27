@@ -349,7 +349,6 @@ export type SettingsRoutes = {
   Appearance: undefined;
   ThreadRows: undefined;
   Mods: undefined;
-  UiModReview: { readonly environmentId: EnvironmentId; readonly modId: string };
   NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;
@@ -471,3 +470,7 @@ export type TabRoutes = {
   UsageTab: undefined;
   SettingsTab: undefined;
 };
+
+/** The Settings tab registers both lists, and a name in both stops the app from starting. */
+type RoutesInBoth = keyof SettingsRoutes & keyof DetailRoutes;
+true satisfies [RoutesInBoth] extends [never] ? true : RoutesInBoth;
