@@ -2810,7 +2810,9 @@ export const layerServerConfigWsRpc = (options: {
                   ? Stream.empty
                   : Stream.merge(
                       uiMods.streamChanges,
-                      modStatuses.statusChanges.pipe(Stream.mapEffect(() => uiMods.list)),
+                      modStatuses.statusChanges.pipe(
+                        Stream.flatMap(() => Stream.ignore(Stream.fromEffect(uiMods.list))),
+                      ),
                     ).pipe(
                       Stream.map((mods) => ({
                         version: 1 as const,

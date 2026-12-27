@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -17,6 +18,12 @@ const withHost = <A, E>(
     host: ModHost.ModHost["Service"],
     mods: UiMods.UiModService["Service"],
   ) => Effect.Effect<A, E, FileSystem.FileSystem | ServerConfig.ServerConfig>,
+  /** Runs between the approvals and the start of a server that reads them. */
+  beforeStart: Effect.Effect<
+    void,
+    PlatformError.PlatformError,
+    FileSystem.FileSystem | ServerConfig.ServerConfig
+  > = Effect.void,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -30,10 +37,17 @@ const withHost = <A, E>(
         const { revision } = yield* mods.propose({ id, draft: { name: id, code } });
         yield* decideUiMod(mods, { id, revision, decision: "approve" });
       }
-      return yield* Effect.gen(function* () {
-        return yield* body(yield* ModHost.ModHost, mods);
-      }).pipe(Effect.provide(ModHost.layer), Effect.scoped);
-    }).pipe(Effect.provide(layerMods));
+    }).pipe(
+      Effect.provide(layerMods),
+      Effect.andThen(beforeStart),
+      Effect.andThen(
+        Effect.gen(function* () {
+          return yield* body(yield* ModHost.ModHost, yield* UiMods.UiModService);
+        }).pipe(Effect.provide(ModHost.layer.pipe(Layer.provideMerge(layerMods)))),
+      ),
+      Effect.provide(ServerConfig.layerTest(baseDir, baseDir)),
+      Effect.scoped,
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 const submit = (host: ModHost.ModHost["Service"], text: string) => {
@@ -52,6 +66,22 @@ const submit = (host: ModHost.ModHost["Service"], text: string) => {
     ({ answer }) => ({ answer, reached }),
   );
 };
+
+const GUARD = {
+  guard: `export const register = (on) => on("prompt.submit", ($, e, next) => e.text.includes("weeds") ? { deny: "No weeds." } : next(e)).catch(() => ({ deny: "failed" }));`,
+};
+const FILES = {
+  "the folder": ({ uiModsDir }: UiMods.UiModPaths) => uiModsDir,
+  "its record": ({ uiModsDir }: UiMods.UiModPaths) => `${uiModsDir}/guard.json`,
+  "the approvals": ({ uiModApprovalsPath }: UiMods.UiModPaths) => uiModApprovalsPath,
+  "its data": ({ uiModDataDir }: UiMods.UiModPaths) => `${uiModDataDir}/guard.json`,
+};
+/** Makes a file or folder unreadable, or readable again. */
+const setReadable = (what: keyof typeof FILES, readable: boolean) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.chmod(FILES[what](yield* ServerConfig.ServerConfig), readable ? 0o700 : 0o000);
+  });
 
 describe("ModHost", () => {
   it.live("passes an event through each mod in turn, and lets one refuse it", () =>
@@ -221,6 +251,70 @@ describe("ModHost", () => {
           assert.deepEqual(reached, []);
         }),
     ),
+  );
+
+  it.live.each(["the folder", "its record", "the approvals"] as const)(
+    "keeps a guard running while %s cannot be read",
+    (what) =>
+      withHost(GUARD, (host, mods) =>
+        Effect.gen(function* () {
+          assert.strictEqual((yield* submit(host, "Plant weeds")).answer.deny, "No weeds.");
+          yield* setReadable(what, false);
+          assert.isTrue((yield* mods.list)[0]?.enabled);
+          assert.strictEqual((yield* submit(host, "Plant weeds")).answer.deny, "No weeds.");
+          yield* setReadable(what, true);
+        }),
+      ),
+  );
+
+  it.live.each(["its record", "its data"] as const)(
+    "refuses what a mod may guard when the server starts and %s cannot be read",
+    (what) =>
+      withHost(
+        GUARD,
+        (host, mods) =>
+          Effect.gen(function* () {
+            const refused = yield* submit(host, "Water bed one");
+            assert.include(refused.answer.deny, "may guard this and is not running");
+            assert.deepEqual(refused.reached, []);
+            assert.include(host.problemOf("guard")?.summary, "cannot be read");
+            yield* setReadable(what, true);
+            yield* mods.delete("guard");
+            yield* Effect.promise(() => expect.poll(() => host.problemOf("guard")).toBe(undefined));
+            assert.deepEqual((yield* submit(host, "Water bed one")).reached, ["Water bed one"]);
+          }),
+        // Its data holds the guards of the last run.
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { uiModDataDir } = yield* ServerConfig.ServerConfig;
+          yield* fs.makeDirectory(uiModDataDir, { recursive: true });
+          yield* fs.writeFileString(
+            `${uiModDataDir}/guard.json`,
+            JSON.stringify({ store: {}, guards: [{ event: "prompt.submit", matcher: null }] }),
+          );
+          yield* setReadable(what, false);
+        }),
+      ),
+  );
+
+  it.live.each(["the folder", "the approvals"] as const)(
+    "refuses everything when the server starts and %s cannot be read, until it can",
+    (what) =>
+      withHost(
+        GUARD,
+        (host, mods) =>
+          Effect.gen(function* () {
+            const refused = yield* submit(host, "Water bed one");
+            assert.include(refused.answer.deny, "could not read its mods");
+            assert.deepEqual(refused.reached, []);
+            yield* setReadable(what, true);
+            yield* mods.list;
+            yield* Effect.promise(() => expect.poll(() => host.statuses().size).toBe(1));
+            assert.deepEqual((yield* submit(host, "Water bed one")).reached, ["Water bed one"]);
+            assert.strictEqual((yield* submit(host, "Plant weeds")).answer.deny, "No weeds.");
+          }),
+        setReadable(what, false),
+      ),
   );
 
   it.live("tells a mod why the server refused what it asked", () =>

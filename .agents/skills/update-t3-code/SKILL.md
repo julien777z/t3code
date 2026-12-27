@@ -29,7 +29,9 @@ An update merges upstream into it through a pull request. Never rebase or force-
    `apps/server/src/modHost`, `uiMods.test.ts`, `uiAudit`, `ws.test.ts`, `runtimeLayer.test.ts`,
    `ContextHandoff` and `ClaudeAdapter.test.ts`, and the i18n and knip checks. Fix every
    failure on this branch, one upstream brought too, or merge an earlier upstream commit that
-   passes, by its hash: `start-merge.sh <commit>` on a new branch. If neither works, hold the pull request and ask.
+   passes, by its hash: `start-merge.sh <commit>` on a new branch, whose pull request
+   replaces one already open from the first: close that one. If neither works, hold the pull
+   request and ask.
 2. Start the merged build with its own data folder and ports (`vp run dev --home-dir <new folder>`),
    never against `~/.t3/userdata`. In a thread on Haiku, ask for a mod with a panel, a strip, a
    background and code that rewrites one Bash command and refuses another. Check that:

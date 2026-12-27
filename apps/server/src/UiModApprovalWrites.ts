@@ -13,7 +13,8 @@ import {
 } from "./uiMods.ts";
 
 const recordApproval = (paths: UiModPaths, id: UiModId, revision: UiModRevision) =>
-  encodeApprovals({ ...readApprovals(paths.uiModApprovalsPath), [id]: revision }).pipe(
+  readApprovals(paths.uiModApprovalsPath).pipe(
+    Effect.flatMap((approvals) => encodeApprovals({ ...approvals, [id]: revision })),
     Effect.flatMap((contents) =>
       writeFileStringAtomically({ filePath: paths.uiModApprovalsPath, contents }),
     ),

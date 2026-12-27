@@ -39,17 +39,18 @@ const listCommand = Command.make("list", { baseDir: baseDirFlag }).pipe(
         mods.length === 0
           ? "No mods."
           : mods
-              .map(({ id, enabled, approved, pending }) =>
+              .map(({ id, enabled, approved, pending, unreadable }) =>
                 [
                   enabled ? "on " : "off",
                   id,
                   (approved ?? pending?.version)?.name ?? "",
                   ...(pending === null ? [] : ["(waiting for approval)"]),
+                  ...(unreadable ? ["(its file cannot be read)"] : []),
                 ].join("  "),
               )
               .join("\n"),
       );
-    }),
+    }).pipe(Effect.catchTags(printRefusal)),
   ),
 );
 

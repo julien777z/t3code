@@ -32,7 +32,7 @@ const WAITING =
 export const layer = McpToolAccess.toLayer(UiModsToolkit, {
   t3_mods_read: McpToolAccess.reads(({ id }) =>
     Effect.gen(function* () {
-      const mods = yield* (yield* UiMods.UiModService).list;
+      const mods = yield* (yield* UiMods.UiModService).list.pipe(Effect.mapError(refusal));
       const found = mods.find((mod) => mod.id === id);
       const host = yield* Effect.serviceOption(ModHost.ModHost);
       if (id !== undefined && found === undefined) {

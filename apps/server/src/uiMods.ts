@@ -72,6 +72,8 @@ export interface StoredUiMod {
   /** The version a person approved, with nothing changed since. */
   readonly approved: UiModVersion | null;
   readonly pending: UiModRecord["pending"];
+  /** Its file is there and cannot be read, so nothing else here says what it holds. */
+  readonly unreadable?: true;
 }
 
 const sha256 = (data: string | Uint8Array) =>
@@ -86,6 +88,8 @@ const changeRevision = (kind: UiModChangeKind, approved: UiModVersion): UiModRev
 
 export const uiModFailure = (modId: string, message: string, cause?: unknown) =>
   new UiModError({ modId, message, ...(cause === undefined ? {} : { cause }) });
+
+export const UNREADABLE = "The mod's file cannot be read.";
 
 export const NOT_SAVED =
   "The mod could not be saved. Check that the server's state folder is writable.";
@@ -119,14 +123,38 @@ export function clientUiMod(mod: StoredUiMod, withCss: boolean, problem?: string
   };
 }
 
-export const readApprovals = (approvalsPath: string): Readonly<Record<string, string>> => {
-  const raw = readThemeFileGuarded(approvalsPath, MAX_APPROVALS_BYTES);
-  const decoded = raw === null ? null : decodeApprovals(raw);
-  return decoded !== null && Exit.isSuccess(decoded) ? decoded.value : {};
+/** A file's text, null when there is no such file, or text nothing decodes when it cannot be read. */
+const readFile = (filePath: string, maxBytes: number): string | null => {
+  let missing = false;
+  const text = readThemeFileGuarded(filePath, maxBytes, () => {
+    missing = true;
+  });
+  return missing ? null : (text ?? "");
 };
 
+/** What people approved, or null when that cannot be read. */
+const approvalsIn = (approvalsPath: string): Readonly<Record<string, string>> | null => {
+  const raw = readFile(approvalsPath, MAX_APPROVALS_BYTES);
+  if (raw === null) return {};
+  const decoded = decodeApprovals(raw);
+  return Exit.isSuccess(decoded) ? decoded.value : null;
+};
+
+export const readApprovals = (approvalsPath: string) =>
+  Effect.suspend(() => {
+    const approvals = approvalsIn(approvalsPath);
+    return approvals === null
+      ? Effect.fail(
+          uiModFailure(
+            "all",
+            `${approvalsPath} cannot be read, so T3 Code cannot tell which mods you approved. Fix the file, or delete it and approve them again.`,
+          ),
+        )
+      : Effect.succeed(approvals);
+  });
+
 /**
- * One mod as it may be used. Content whose hash is not the approved one is never returned as
+ * One mod as it may be used, or null when it has no file. Content whose hash is not the approved one is never returned as
  * approved: it is an edit nobody agreed to, however it got into the file.
  */
 function readRecord(
@@ -134,9 +162,12 @@ function readRecord(
   id: UiModId,
   approvals: Readonly<Record<string, string>>,
 ): StoredUiMod | null {
-  const raw = readThemeFileGuarded(`${directory}/${id}${RECORD_SUFFIX}`, MAX_RECORD_BYTES);
-  const decoded = raw === null ? null : decodeRecord(raw);
-  if (decoded === null || Exit.isFailure(decoded)) return null;
+  const raw = readFile(`${directory}/${id}${RECORD_SUFFIX}`, MAX_RECORD_BYTES);
+  if (raw === null) return null;
+  const decoded = decodeRecord(raw);
+  if (Exit.isFailure(decoded)) {
+    return { id, enabled: false, approved: null, pending: null, unreadable: true };
+  }
   const { enabled, approved, pending } = decoded.value;
   // A proposal's revision is worked out again too, so the file cannot name another one.
   const current =
@@ -168,27 +199,36 @@ function readRecord(
   };
 }
 
-/** Reads every mod, skipping files that are not mod records. */
+/**
+ * Reads every mod. It fails when it cannot tell which there are: a mod that only seems gone would
+ * take what it guards with it.
+ */
 export const readUiMods = Effect.fn("uiMods.read")(function* (
   paths: UiModPaths,
   onPathMissing: Effect.Effect<void> = Effect.void,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const entries = yield* Effect.catch(fs.readDirectory(paths.uiModsDir), (error) =>
-    Effect.as(error.reason._tag === "NotFound" ? onPathMissing : Effect.void, []),
+    error.reason._tag === "NotFound"
+      ? Effect.as(onPathMissing, [])
+      : Effect.fail(uiModFailure("all", `${paths.uiModsDir} cannot be read.`, error)),
   );
-  const approvals = readApprovals(paths.uiModApprovalsPath);
+  const ids = entries
+    .toSorted()
+    .filter((entry) => entry.endsWith(RECORD_SUFFIX))
+    .map((entry) => entry.slice(0, -RECORD_SUFFIX.length))
+    .filter(isModId);
   const mods: Array<StoredUiMod> = [];
-  for (const entry of entries.toSorted()) {
-    const id = entry.slice(0, -RECORD_SUFFIX.length);
-    if (!entry.endsWith(RECORD_SUFFIX) || !isModId(id)) continue;
+  if (ids.length === 0) return mods;
+  const approvals = yield* readApprovals(paths.uiModApprovalsPath);
+  for (const id of ids) {
     if (mods.length === MAX_MODS) {
       yield* Effect.logWarning("ignoring mods past the limit", { limit: MAX_MODS });
       break;
     }
     const mod = readRecord(paths.uiModsDir, id, approvals);
-    if (mod === null) yield* Effect.logWarning("ignoring an unusable mod file", { entry });
-    else mods.push(mod);
+    if (mod?.unreadable) yield* Effect.logWarning("a mod's file cannot be read", { mod: id });
+    if (mod !== null) mods.push(mod);
   }
   return mods;
 });
@@ -199,7 +239,8 @@ export function readUiModVersion(
   id: UiModId,
   revision: UiModRevision,
 ): UiModVersion | null {
-  const mod = readRecord(paths.uiModsDir, id, readApprovals(paths.uiModApprovalsPath));
+  const approvals = approvalsIn(paths.uiModApprovalsPath);
+  const mod = approvals && readRecord(paths.uiModsDir, id, approvals);
   return (
     [mod?.approved, mod?.pending?.version].find(
       (version) => version && versionRevision(version) === revision,
@@ -268,7 +309,10 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
     );
 
   const removeUnusedImages = Effect.gen(function* () {
-    const used = new Set<string>((yield* read).flatMap(imagesOf));
+    const mods = yield* read;
+    // Nobody knows which images such a mod uses.
+    if (mods.some(({ unreadable }) => unreadable)) return;
+    const used = new Set<string>(mods.flatMap(imagesOf));
     const stored = yield* fs
       .readDirectory(imagesDir)
       .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
@@ -291,27 +335,30 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
       Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
     );
 
-  const forgetApproval = (id: UiModId) => {
-    const { [id]: _forgotten, ...others } = readApprovals(paths.uiModApprovalsPath);
-    return encodeApprovals(others).pipe(
+  /** Removes a mod and its approval, so the same content would have to be approved again. */
+  const erase = Effect.fnUntraced(function* (id: UiModId) {
+    const { [id]: _forgotten, ...others } = yield* readApprovals(paths.uiModApprovalsPath);
+    yield* fs.remove(path.join(paths.uiModsDir, `${id}${RECORD_SUFFIX}`), { force: true }).pipe(
+      Effect.andThen(fs.remove(path.join(paths.uiModDataDir, `${id}.json`), { force: true })),
+      Effect.mapError((cause) => uiModFailure(id, "The mod could not be deleted.", cause)),
+    );
+    yield* encodeApprovals(others).pipe(
       Effect.flatMap((contents) =>
         writeFileStringAtomically({ filePath: paths.uiModApprovalsPath, contents }),
       ),
       Effect.provideContext(services),
       Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
     );
-  };
+  });
 
-  /** Removes a mod and its approval, so the same content would have to be approved again. */
-  const erase = (id: UiModId) =>
-    fs.remove(path.join(paths.uiModsDir, `${id}${RECORD_SUFFIX}`), { force: true }).pipe(
-      Effect.andThen(fs.remove(path.join(paths.uiModDataDir, `${id}.json`), { force: true })),
-      Effect.mapError((cause) => uiModFailure(id, "The mod could not be deleted.", cause)),
-      Effect.andThen(forgetApproval(id)),
-    );
+  const checkReadable = (mod: StoredUiMod | undefined) =>
+    mod?.unreadable
+      ? Effect.fail(uiModFailure(mod.id, `${UNREADABLE} Fix the file, or delete the mod.`))
+      : Effect.void;
 
   const find = Effect.fnUntraced(function* (id: UiModId) {
     const mod = (yield* read).find((candidate) => candidate.id === id);
+    yield* checkReadable(mod);
     return mod ?? (yield* uiModFailure(id, `There is no mod named "${id}".`));
   });
 
@@ -371,6 +418,7 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
         if (current === undefined && mods.length >= MAX_MODS) {
           return yield* uiModFailure(id, `There are already ${MAX_MODS} mods. Delete one first.`);
         }
+        yield* checkReadable(current);
         const newest = newestVersion(current);
         if (replaces !== undefined && replaces !== (newest && versionRevision(newest))) {
           return yield* uiModFailure(
@@ -436,7 +484,7 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
             return yield* uiModFailure(id, "The mod is still waiting to be approved.");
           }
           // Its file was edited after someone approved it, so what becomes of it is theirs to say.
-          if (Object.hasOwn(readApprovals(paths.uiModApprovalsPath), id)) {
+          if (Object.hasOwn(yield* readApprovals(paths.uiModApprovalsPath), id)) {
             return yield* uiModFailure(
               id,
               "The mod's file changed after the user approved it. Ask them to delete it in Settings > Mods.",
@@ -509,15 +557,18 @@ export type UiModStore = Effect.Success<ReturnType<typeof makeUiModStore>>;
 export class UiModService extends Context.Service<
   UiModService,
   Pick<UiModStore, "propose" | "proposeChange" | "setEnabled" | "delete"> & {
-    readonly list: Effect.Effect<ReadonlyArray<StoredUiMod>>;
+    /** The mods as last read. It fails only when they never could be. */
+    readonly list: Effect.Effect<ReadonlyArray<StoredUiMod>, UiModError>;
     /** Runs a change to the store, then tells clients about it. */
     readonly change: <A>(
       run: (store: UiModStore) => Effect.Effect<A, UiModError>,
     ) => Effect.Effect<A, UiModError>;
-    /** Emits the current mods first, then every change. */
+    /** Emits the current mods first, once they can be read, then every change. */
     readonly streamChanges: Stream.Stream<ReadonlyArray<StoredUiMod>>;
   }
 >()("t3/uiMods/UiModService") {}
+
+const REREAD_AFTER = Duration.seconds(10);
 
 const make = Effect.gen(function* () {
   const paths: UiModPaths = yield* ServerConfig.ServerConfig;
@@ -525,21 +576,34 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const store = yield* makeUiModStore(paths);
   const changes = yield* PubSub.sliding<{ seq: number; mods: ReadonlyArray<StoredUiMod> }>(1);
-  const published = yield* Ref.make<{ seq: number; mods: ReadonlyArray<StoredUiMod> }>({
-    seq: 0,
-    mods: [],
-  });
+  const published = yield* Ref.make<{ seq: number; mods: ReadonlyArray<StoredUiMod> } | null>(null);
+  /** Whether the last read missed something, so it has to be tried again. */
+  const incomplete = yield* Ref.make(false);
   const pathMissing = yield* Ref.make(false);
   // Changes and reads take turns, so clients never see a change half made.
   const turns = yield* Semaphore.make(1);
 
   const refresh = Effect.gen(function* () {
-    const mods = yield* readUiMods(paths, Ref.set(pathMissing, true)).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-    );
     const previous = yield* Ref.get(published);
-    if (Equal.equals(previous.mods, mods)) return previous;
-    const next = { seq: previous.seq + 1, mods };
+    yield* Ref.set(incomplete, true);
+    const read = yield* readUiMods(paths, Ref.set(pathMissing, true)).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.catch((error) =>
+        previous === null
+          ? Effect.fail(error)
+          : Effect.as(Effect.logWarning("the mods stay as they were last read", error), null),
+      ),
+    );
+    if (read === null) return previous!;
+    yield* Ref.set(
+      incomplete,
+      read.some(({ unreadable }) => unreadable),
+    );
+    const mods = read.map((mod) =>
+      mod.unreadable ? (previous?.mods.find(({ id }) => id === mod.id) ?? mod) : mod,
+    );
+    if (previous !== null && Equal.equals(previous.mods, mods)) return previous;
+    const next = { seq: (previous?.seq ?? 0) + 1, mods };
     yield* Ref.set(published, next);
     yield* PubSub.publish(changes, next);
     return next;
@@ -547,10 +611,16 @@ const make = Effect.gen(function* () {
   const refreshed = refresh.pipe(turns.withPermits(1));
 
   const change: UiModService["Service"]["change"] = (run) =>
-    run(store).pipe(Effect.ensuring(refresh), turns.withPermits(1));
+    run(store).pipe(Effect.ensuring(Effect.ignore(refresh, { log: true })), turns.withPermits(1));
 
   yield* fs.makeDirectory(uiModsDir, { recursive: true }).pipe(Effect.ignoreCause({ log: true }));
-  yield* refreshed;
+  yield* Effect.ignore(refreshed, { log: true });
+  yield* Effect.sleep(REREAD_AFTER).pipe(
+    Effect.andThen(Ref.get(incomplete)),
+    Effect.flatMap((again) => (again ? Effect.ignoreCause(refreshed) : Effect.void)),
+    Effect.forever,
+    Effect.forkScoped,
+  );
   yield* watchDirectoryPath(
     uiModsDir,
     fs.watch(uiModsDir).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true })),
@@ -577,11 +647,11 @@ const make = Effect.gen(function* () {
     streamChanges: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
-        const snapshot = yield* refreshed;
+        const snapshot = yield* Effect.orElseSucceed(refreshed, () => null);
         return Stream.concat(
-          Stream.make(snapshot.mods),
+          snapshot === null ? Stream.empty : Stream.make(snapshot.mods),
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter(({ seq }) => seq > snapshot.seq),
+            Stream.filter(({ seq }) => seq > (snapshot?.seq ?? 0)),
             Stream.map(({ mods }) => mods),
           ),
         );

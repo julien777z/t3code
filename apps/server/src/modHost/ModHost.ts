@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
-import { type StoredUiMod, uiModFailure, UiModService } from "../uiMods.ts";
+import { type StoredUiMod, uiModFailure, UiModService, UNREADABLE } from "../uiMods.ts";
 import { forkParked } from "../serverActivation.ts";
 import { startBudget } from "./budget.ts";
 import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
@@ -177,14 +177,26 @@ const make = Effect.gen(function* () {
   };
   const dataPath = (id: UiModId) => path.join(uiModDataDir, `${id}.json`);
 
+  /** What a mod kept, or null when that cannot be read. */
   const readData = (id: UiModId) =>
     fs.readFileString(dataPath(id)).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+      Effect.retry({ times: 3, schedule: Schedule.spaced(Duration.millis(200)) }),
       Effect.map((raw) => {
+        if (raw === null) return NO_DATA;
         const decoded = decodeModData(raw);
-        return Exit.isSuccess(decoded) ? decoded.value : NO_DATA;
+        return Exit.isSuccess(decoded) ? decoded.value : null;
       }),
-      Effect.orElseSucceed(() => NO_DATA),
+      Effect.orElseSucceed(() => null),
     );
+  /** Mods that do not run as a file of theirs cannot be read. Without `guards`, nobody knows those. */
+  const blocked = new Map<
+    UiModId,
+    { readonly name: string; readonly reason: string; readonly guards: ModData["guards"] | null }
+  >();
   const kept = new Map<UiModId, Kept>();
   const saveData = (of: Kept): Promise<void> => {
     const written = of.saving.then(() => (of.deleted ? undefined : run(writeData(of.id, of.data))));
@@ -286,6 +298,7 @@ const make = Effect.gen(function* () {
 
   // Until the mods are read nobody knows what they guard, so events wait for that.
   let started = false;
+  let unreadReason = "";
   const startedUp = Promise.withResolvers<void>();
 
   const reconcile = Effect.fn("ModHost.reconcile")(function* (list: ReadonlyArray<StoredUiMod>) {
@@ -297,9 +310,19 @@ const make = Effect.gen(function* () {
       ),
     );
     // Read before anything stops.
-    for (const id of wanted.keys()) {
+    const unread: typeof blocked = new Map();
+    for (const { id, unreadable } of list) {
+      if (!unreadable) continue;
+      const guards = (yield* readData(id))?.guards ?? null;
+      unread.set(id, { name: id, reason: UNREADABLE, guards });
+    }
+    for (const [id, { name }] of wanted) {
       if (kept.has(id)) continue;
       const data = yield* readData(id);
+      if (data === null) {
+        unread.set(id, { name, reason: `${dataPath(id)} cannot be read.`, guards: null });
+        continue;
+      }
       kept.set(id, { id, data, saving: Promise.resolve(), deleted: false });
     }
     // A write that was still waiting must not bring a deleted mod's file back, and a mod made
@@ -319,6 +342,9 @@ const make = Effect.gen(function* () {
       }
     }
     // From here to the end nothing waits, so a mod that is replaced guards without a gap.
+    blocked.clear();
+    for (const [id, block] of unread) blocked.set(id, block);
+    if (blocked.size > 0) void run(PubSub.publish(statusChanges, undefined));
     for (const mod of running.values()) {
       if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
     }
@@ -352,8 +378,16 @@ const make = Effect.gen(function* () {
   const missingGuards = (mod: Running) =>
     mod.process !== null && mod.status.state === "running" ? [] : mod.kept.data.guards;
 
+  const blocking = (event: string, e: ModEvent, only?: UiModId) =>
+    [...blocked].find(
+      ([id, { guards }]) =>
+        (only === undefined || id === only) &&
+        (guards === null || guards.some((guard) => matches(guard, event, e))),
+    )?.[1];
+
   const listens: ModHost["Service"]["listens"] = (event, e) =>
     !started ||
+    blocking(event, e) !== undefined ||
     [...running.values()].some(
       (mod) =>
         mod.status.state === "starting" ||
@@ -365,8 +399,19 @@ const make = Effect.gen(function* () {
     await startedUp.promise;
     if (!started) {
       return {
-        answer: { deny: "T3 Code could not read its mods, so it cannot tell what they guard." },
+        answer: {
+          deny: `T3 Code could not read its mods, so it cannot tell what they guard. ${unreadReason}`,
+        },
         by: [],
+      };
+    }
+    const block = blocking(event, e, only);
+    if (block !== undefined) {
+      return {
+        answer: {
+          deny: `The mod "${block.name}" may guard this and is not running: ${block.reason} Turn it off or delete it in Settings > Mods, or fix the file.`,
+        },
+        by: [block.name],
       };
     }
     // A mod that is starting registers in moments, or is given up on after ten seconds.
@@ -442,6 +487,11 @@ const make = Effect.gen(function* () {
   // While an update hands over, the old server still runs the same mods and writes their values.
   yield* mods.list.pipe(
     Effect.flatMap(reconcile),
+    Effect.tapError((error) =>
+      Effect.sync(() => {
+        unreadReason = error.message;
+      }),
+    ),
     Effect.sandbox,
     Effect.retry({ times: 5, schedule: Schedule.spaced(Duration.seconds(1)) }),
     Effect.ignoreCause({ log: true }),
@@ -493,6 +543,8 @@ const make = Effect.gen(function* () {
       for (const [name, answer] of Object.entries(requests)) more.set(name, answer);
     },
     problemOf: (id) => {
+      const block = blocked.get(id);
+      if (block !== undefined) return { summary: summaryOf(block.reason), detail: block.reason };
       const status = running.get(id)?.status;
       return status !== undefined && "reason" in status
         ? { summary: summaryOf(status.reason), detail: status.reason.slice(0, MAX_DETAIL_CHARS) }

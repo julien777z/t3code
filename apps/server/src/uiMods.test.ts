@@ -140,6 +140,39 @@ describe("UiModService", () => {
     ),
   );
 
+  it.effect("changes nothing about a mod, or what is approved, while a file cannot be read", () =>
+    withMods(({ mods, config, fs }) =>
+      Effect.gen(function* () {
+        const { revision } = yield* mods.propose({ id: "checklist", draft: CHECKLIST });
+        yield* approve(mods, revision);
+        const other = yield* mods.propose({ id: "harvest", draft: CHECKLIST });
+
+        const { uiModApprovalsPath } = config;
+        yield* fs.chmod(uiModApprovalsPath, 0o000);
+        const approval = decideUiMod(mods, {
+          id: "harvest",
+          revision: other.revision,
+          decision: "approve",
+        });
+        assert.include((yield* Effect.flip(approval)).message, "cannot be read");
+        yield* fs.chmod(uiModApprovalsPath, 0o600);
+        yield* approval;
+        assert.isTrue((yield* mods.list).every(({ enabled }) => enabled));
+
+        const file = `${config.uiModsDir}/checklist.json`;
+        yield* fs.writeFileString(file, "{");
+        const edit = mods.propose({ id: "checklist", draft: { ...CHECKLIST, name: "Beds" } });
+        assert.include((yield* Effect.flip(edit)).message, "cannot be read");
+        assert.strictEqual(yield* fs.readFileString(file), "{");
+        yield* mods.delete("checklist");
+        assert.deepEqual(
+          (yield* mods.list).map(({ id }) => id),
+          ["harvest"],
+        );
+      }),
+    ),
+  );
+
   it.effect("names a background by its bytes, and drops images nothing uses", () =>
     withMods(({ mods, config, fs }) =>
       Effect.gen(function* () {

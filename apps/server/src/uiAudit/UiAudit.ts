@@ -130,7 +130,9 @@ const make = Effect.gen(function* () {
 
   const run = Effect.fn("UiAudit.run")(
     function* (input: UiAuditInput) {
-      const mods = yield* uiMods.list;
+      const mods = yield* uiMods.list.pipe(
+        Effect.mapError(({ message }) => new UiAuditError({ message })),
+      );
       const tested = input.mods ?? [];
       const unknown = [...tested, ...(input.panel ? [input.panel] : [])].find(
         (id) => !mods.some((mod) => mod.id === id),
