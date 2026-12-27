@@ -154,19 +154,20 @@ function Drawing(props: {
   }
 }
 
-/** A row as mods draw it, around or in place of T3 Code's own. */
-export function UiModDrawn(props: {
+interface DrawnRowProps {
   readonly threadRef: ScopedThreadRef;
+  readonly drawing: UiModDrawing;
   /** Null for a row that is not finished, which nobody draws yet. */
   readonly row: UiModRow | null;
   readonly children: ReactNode;
-}) {
+}
+
+function DrawnRow(props: DrawnRowProps) {
   const m = useMessages();
   const theme = useTheme();
   const { environmentId, threadId } = props.threadRef;
-  const drawing = useUiModDrawing(props.threadRef, props.row);
+  const { drawing } = props;
   const [showsOriginal, setShowsOriginal] = useState(false);
-  if (drawing === null) return props.children;
   // T3 Code draws nothing of its own in the header's place.
   const isHeader = props.row?.place === "header";
   const isReplaced = !isHeader && !keepsOriginal(drawing);
@@ -219,4 +220,16 @@ export function UiModDrawn(props: {
       ) : null}
     </View>
   );
+}
+
+/** A row as mods draw it, around or in place of T3 Code's own. */
+export function UiModDrawn({
+  threadRef,
+  ...props
+}: Omit<DrawnRowProps, "threadRef" | "drawing"> & {
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const drawing = useUiModDrawing(threadRef, props.row);
+  if (drawing === null) return props.children;
+  return <DrawnRow {...props} threadRef={threadRef} drawing={drawing} />;
 }

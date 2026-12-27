@@ -24,20 +24,23 @@ function Suggestions({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const [offered, setOffered] = useState<UiModSuggestions | null>(null);
   const typing = useRef<ReturnType<typeof makeUiModTyping> | null>(null);
   const onTyped = useEffectEvent((_text: string) => {
-    typing.current ??= makeUiModTyping({
-      threadId: threadRef.threadId,
-      ask: async (input) => {
-        const result = await runAtomCommand(appAtomRegistry, serverEnvironment.typedForUiMods, {
-          environmentId: threadRef.environmentId,
-          input,
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      read: () => readComposerText(threadRef),
-      rewrite: (before, next) => replaceComposerText(threadRef, before.text, next),
-      show: setOffered,
-    });
-    typing.current.changed();
+    const made =
+      typing.current ??
+      makeUiModTyping({
+        threadId: threadRef.threadId,
+        ask: async (input) => {
+          const result = await runAtomCommand(appAtomRegistry, serverEnvironment.typedForUiMods, {
+            environmentId: threadRef.environmentId,
+            input,
+          });
+          return result._tag === "Success" ? result.value : null;
+        },
+        read: () => readComposerText(threadRef),
+        rewrite: (before, next) => replaceComposerText(threadRef, before.text, next),
+        show: setOffered,
+      });
+    typing.current = made;
+    made.changed();
   });
   useEffect(() => onTyped(text), [text]);
   useEffect(() => () => typing.current?.stop(), []);

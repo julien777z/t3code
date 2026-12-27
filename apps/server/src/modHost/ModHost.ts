@@ -26,9 +26,8 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import { type StoredUiMod, uiModFailure, UiModService, UNREADABLE } from "../uiMods.ts";
 import { forkParked } from "../serverActivation.ts";
-import { startBudget } from "./budget.ts";
+import { makeRateLimit, startBudget } from "./budget.ts";
 import { ownDrawing, PLACES } from "./modDrawing.ts";
-import { makeRateLimit } from "./budget.ts";
 import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
 
 /** What a hook is given, and may pass on changed. */

@@ -33,22 +33,25 @@ function Suggestions({ threadRef, draftTarget, composerRef }: UiModTypingProps) 
   const replace = (before: TypedText, next: TypedText) =>
     void composerRef.current?.replaceText(before.text, next);
   const onTyped = useEffectEvent((_text: string) => {
-    typing.current ??= makeUiModTyping({
-      threadId: threadRef.threadId,
-      ask: async (input) => {
-        const result = await ask({ environmentId: threadRef.environmentId, input });
-        return result._tag === "Success" ? result.value : null;
-      },
-      read: () => {
-        // Text an input method is still composing is not the user's yet.
-        if (isComposing.current) return null;
-        const box = composerRef.current?.readSnapshot();
-        return box ? { text: box.value, cursor: box.expandedCursor } : null;
-      },
-      rewrite: replace,
-      show: setOffered,
-    });
-    typing.current.changed();
+    const made =
+      typing.current ??
+      makeUiModTyping({
+        threadId: threadRef.threadId,
+        ask: async (input) => {
+          const result = await ask({ environmentId: threadRef.environmentId, input });
+          return result._tag === "Success" ? result.value : null;
+        },
+        read: () => {
+          // Text an input method is still composing is not the user's yet.
+          if (isComposing.current) return null;
+          const box = composerRef.current?.readSnapshot();
+          return box ? { text: box.value, cursor: box.expandedCursor } : null;
+        },
+        rewrite: replace,
+        show: setOffered,
+      });
+    typing.current = made;
+    made.changed();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells mods what was typed, after a pause
   useEffect(() => onTyped(text), [text]);

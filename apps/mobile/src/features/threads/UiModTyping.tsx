@@ -40,20 +40,23 @@ function Suggestions({ threadRef, composerDraftKey }: UiModTypingProps) {
     });
   };
   const onTyped = useEffectEvent((_text: string) => {
-    typing.current ??= makeUiModTyping({
-      threadId: threadRef.threadId,
-      ask: async (input) => {
-        const result = await ask({ environmentId: threadRef.environmentId, input });
-        return result._tag === "Success" ? result.value : null;
-      },
-      read: () => {
-        const at = captureComposerDraftInsertion(composerDraftKey);
-        return { text: at.text, cursor: at.end };
-      },
-      rewrite: replace,
-      show: setOffered,
-    });
-    typing.current.changed();
+    const made =
+      typing.current ??
+      makeUiModTyping({
+        threadId: threadRef.threadId,
+        ask: async (input) => {
+          const result = await ask({ environmentId: threadRef.environmentId, input });
+          return result._tag === "Success" ? result.value : null;
+        },
+        read: () => {
+          const at = captureComposerDraftInsertion(composerDraftKey);
+          return { text: at.text, cursor: at.end };
+        },
+        rewrite: replace,
+        show: setOffered,
+      });
+    typing.current = made;
+    made.changed();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells mods what was typed, after a pause
   useEffect(() => onTyped(text), [text]);

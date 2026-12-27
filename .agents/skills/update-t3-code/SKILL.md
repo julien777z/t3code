@@ -20,7 +20,7 @@ An update merges upstream into it through a pull request. Never rebase or force-
    - a new way a user's words or attachments reach a provider, which must go through
      `messageAsSent` or `itemsAsSent` in `apps/server/src/modHost/modOutcome.ts`;
    - a change to turn start or steering, or to how Claude, Codex, Copilot or Pi asks before a tool
-     (`claudeToolHooks.ts`, `codexModHook.ts`, `modToolHooks.ts` and Pi's `mcpExtensionSource.ts`).
+     (`claudeToolHooks.ts`, `codexModHook.ts`, `modToolHooks.ts` and Pi's `mcpExtension.ts`).
      A newer Codex, Copilot or Pi can change its hooks without a change here;
    - a new way T3 Code gives an agent instructions, which must go through `composeInstructions`;
    - a new kind of row, or a new message box, that does not draw through `UiModDrawn` or mount
