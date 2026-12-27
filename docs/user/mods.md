@@ -31,9 +31,9 @@ A mod can also have **code**, which runs on the machine T3 Code runs on. It is n
 - "Add today's date to every message I send."
 - "Show a running total in the panel that I can add to."
 
-Code can change or refuse your messages, and change or refuse Claude's tool calls. It can also read the conversations on that machine, send a thread a message, which starts the agent and counts toward your usage, and stop a turn. When it does any of these but reading, the thread says so, and a changed command still asks for your permission wherever the original would have. It can refuse a command such as `/review`, but not change it.
+Code can change or refuse your messages, and change or refuse the tool calls of Claude, Codex, GitHub Copilot and Pi. Other agents don't let T3 Code check their calls, and neither does Codex before 0.148. While a mod wants to check calls, a thread with one of those says so. It can also read the conversations on that machine, send a thread a message, which starts the agent and counts toward your usage, and stop a turn. When it does any of these but reading, the thread says so, and a changed command still asks for your permission wherever the original would have. It can refuse a command such as `/review`, but not change it.
 
-If a mod's code stops, T3 Code restarts it a few times, then **Settings → Mods** says why it isn't running. A mod written to guard something keeps refusing while it is down, so messages or commands may be refused until it is fixed. Turn the mod off to clear that.
+If a mod's code stops, T3 Code restarts it a few times, then **Settings → Mods** says why it isn't running. A mod written to guard something keeps refusing while it is down, so messages or commands may be refused until it is fixed. Turn the mod off to clear that. If T3 Code can't read a mod's files, it refuses in the same way, and the refusal says what to do.
 
 ## Where mods show
 

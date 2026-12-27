@@ -3,6 +3,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { UiModId } from "@t3tools/contracts/uiMod";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
@@ -13,11 +14,13 @@ import * as Stream from "effect/Stream";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { uiModFailure } from "../uiMods.ts";
+import { isCodexAsking } from "./codexModHook.ts";
 import * as ModHost from "./ModHost.ts";
 
 const ENDED: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
@@ -98,7 +101,13 @@ export function makeSendLimit() {
   };
 }
 
+/** Providers whose adapter passes every tool call through the mods. Codex does from 0.148 on. */
+const CHECKED_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "githubCopilot", "pi"]);
+const checksToolCalls = (driver: string, threadId: ThreadId) =>
+  CHECKED_DRIVERS.has(driver) || (driver === "codex" && isCodexAsking(threadId));
+
 const make = Effect.gen(function* () {
+  const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const host = yield* ModHost.ModHost;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const engine = yield* Orchestrator.OrchestratorV2;
@@ -118,6 +127,66 @@ const make = Effect.gen(function* () {
     const shell = typeof id === "string" ? yield* threads.getThreadShell(ThreadId.make(id)) : null;
     return shell ?? (yield* uiModFailure(mod, "Name a thread: { thread: id }."));
   });
+
+  /** Adds a line of T3 Code's own to a thread. A failure is logged: nobody can act on it. */
+  const addNotice = Effect.fnUntraced(
+    function* (
+      run: Pick<OrchestrationV2Run, "id" | "threadId" | "rootNodeId">,
+      signal: string,
+      message: string,
+    ) {
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: yield* idAllocator.allocate.event({ threadId: run.threadId }),
+            threadId: run.threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal }),
+              type: "system_notice",
+              message,
+              level: "info",
+              threadId: run.threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              // The write places it after the run's other items.
+              ordinal: 0,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
+  const saidUnchecked = makeOnce();
+  /** A mod that checks tool calls must not seem to work where the provider lets nobody check. */
+  const sayUnchecked = Effect.fnUntraced(
+    function* (run: OrchestrationV2Run) {
+      if (!host.hears("tool.call")) return;
+      const { driver } = yield* adapters.get(run.providerInstanceId);
+      if (checksToolCalls(driver, run.threadId) || !saidUnchecked(run.threadId)) return;
+      const name = PROVIDER_DISPLAY_NAMES[driver] ?? driver;
+      yield* addNotice(
+        run,
+        "mods-unchecked",
+        `Your mods cannot check this agent's tool calls: ${name} does not ask T3 Code about them here.`,
+      );
+    },
+    Effect.ignoreCause({ log: true }),
+  );
 
   host.provide({
     "session.info": ({ id: mod }, [options], event) =>
@@ -191,46 +260,7 @@ const make = Effect.gen(function* () {
         creationSource: "mcp",
       });
       // The message only says that no user typed it.
-      const now = yield* DateTime.now;
-      yield* eventSink
-        .write({
-          events: [
-            {
-              type: "turn-item.updated",
-              id: yield* idAllocator.allocate.event({ threadId: thread.id }),
-              threadId: thread.id,
-              runId: run.id,
-              occurredAt: now,
-              payload: {
-                id: idAllocator.derive.runSignalTurnItem({
-                  runId: run.id,
-                  signal: `mod-sent:${id}`,
-                }),
-                type: "system_notice",
-                message: `The mod ${name} sent a message to this thread.`,
-                level: "info",
-                threadId: thread.id,
-                runId: run.id,
-                nodeId: run.rootNodeId,
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                // The write places it after the run's other items.
-                ordinal: 0,
-                status: "completed",
-                title: null,
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-              },
-            },
-          ],
-        })
-        .pipe(
-          // The message is sent. A mod that heard of a failure would send it again.
-          Effect.ignoreCause({ log: true }),
-        );
+      yield* addNotice(run, `mod-sent:${id}`, `The mod ${name} sent a message to this thread.`);
     }),
     "turn.abort": Effect.fn("ModThreads.turn_abort")(function* (
       { id: mod }: ModHost.ModCaller,
@@ -258,12 +288,17 @@ const make = Effect.gen(function* () {
   yield* engine.streamReactorEvents("withTurnItems").pipe(
     Stream.runForEach((event) => {
       const heard = modEventOf(event);
-      if (heard === undefined || !host.listens(heard.event, heard.e)) return Effect.void;
+      if (heard === undefined) return Effect.void;
+      const said =
+        heard.event === "turn.start" && event.type === "run.updated"
+          ? sayUnchecked(event.payload)
+          : Effect.void;
+      if (!host.listens(heard.event, heard.e)) return said;
       // Not waited for: a slow mod must not hold up the next event.
       return Effect.promise(() => host.dispatch({ ...heard, core: async () => ({}) })).pipe(
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
-        Effect.asVoid,
+        Effect.andThen(said),
       );
     }),
     Effect.ignoreCause({ log: true }),

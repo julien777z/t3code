@@ -9133,6 +9133,7 @@ describe("ClaudeAdapter rollback", () => {
       const heard: Array<string | undefined> = [];
       const layerHost = Layer.succeed(ModHost.ModHost, {
         listens: () => true,
+        hears: () => true,
         statuses: () => new Map(),
         call: () => Effect.die("unused"),
         streamState: () => Stream.empty,

@@ -14,6 +14,7 @@ const callsThrough = (
   makeModToolCalls(
     {
       listens: () => true,
+      hears: () => true,
       dispatch: async (input) => ({ answer: await dispatch(input), by: [] }),
       statuses: () => new Map(),
       call: () => Effect.die("unused"),

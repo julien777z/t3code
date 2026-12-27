@@ -68,6 +68,8 @@ import {
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { codexHookAnswer } from "../../modHost/codexModHook.ts";
+import * as ModHost from "../../modHost/ModHost.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
@@ -3105,6 +3107,132 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         ],
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("lets the user's mods check calls, and stops a turn whose check failed", () =>
+    Effect.gen(function* () {
+      const hook = (event: string) => ({
+        key: `/<session-flags>/config.toml:${event}:0:0`,
+        eventName: event,
+        handlerType: "mcpTool",
+        server: "t3-mods",
+        tool: "t3_mod_tool_call",
+        source: "sessionFlags",
+        sourcePath: "/<session-flags>/config.toml",
+        currentHash: `sha256:${event}`,
+        displayOrder: 0,
+        enabled: true,
+        isManaged: false,
+        timeoutSec: 90,
+        trustStatus: "untrusted",
+      });
+      const theirs = { ...hook("stop"), server: "scanner", key: "theirs" };
+      const threadId = ThreadId.make("thread-codex-mods");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-mods"),
+        threadId,
+        providerSessionId: "provider-session-codex-mods",
+        providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+      });
+      const answers: Array<unknown> = [];
+      const ask = () =>
+        Effect.promise(() =>
+          codexHookAnswer(threadId, {
+            event: "PreToolUse",
+            id: "call-1",
+            turn: "turn-1",
+            tool: "Bash",
+            input: { command: "weed" },
+          }),
+        );
+      const { controller, harness, thread } = yield* openCodexHarness({
+        scenario: "codex-mods",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "hooks/list"
+              ? Effect.succeed({
+                  data: [
+                    {
+                      cwd: "/workspace",
+                      hooks: [hook("pre_tool_use"), hook("post_tool_use"), theirs],
+                      warnings: [],
+                      errors: [],
+                    },
+                  ],
+                })
+              : fallback(),
+          onTurnStart: ({ threadId: native, turnId, controller }) =>
+            Effect.gen(function* () {
+              answers.push(yield* ask());
+              yield* controller.emitNotification("hook/completed", {
+                threadId: native,
+                turnId,
+                run: {
+                  id: "pre-tool-use:0:/<session-flags>/config.toml",
+                  eventName: "preToolUse",
+                  handlerType: "mcpTool",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/<session-flags>/config.toml",
+                  source: "sessionFlags",
+                  displayOrder: 0,
+                  status: "failed",
+                  startedAt: 1_782_622_440,
+                  entries: [
+                    {
+                      kind: "error",
+                      text: "tool call failed for `t3-mods/t3_mod_tool_call`",
+                    },
+                  ],
+                },
+              });
+            }),
+          onTurnInterrupt: ({ threadId: native, turnId, controller }) =>
+            controller.completeTurn({ threadId: native, turnId, status: "interrupted" }),
+        },
+      });
+      const started = controller.requests().find(({ method }) => method === "thread/start")!;
+      const { config } = started.params as { readonly config: Record<string, unknown> };
+      // The user's own hooks are theirs to trust.
+      assert.deepEqual(config["hooks.state"], {
+        [hook("pre_tool_use").key]: { trusted_hash: "sha256:pre_tool_use" },
+        [hook("post_tool_use").key]: { trusted_hash: "sha256:post_tool_use" },
+      });
+      assert.deepInclude(config["mcp_servers.t3-mods"] as object, {
+        required: true,
+        omit_tools_from: ["direct", "code_mode", "deferred"],
+      });
+      yield* thread.turn("work");
+      assert.deepNestedInclude(answers[0] as object, {
+        "hookSpecificOutput.permissionDecisionReason": "No weeds.",
+      });
+      const notices = harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "system_notice" ? [turnItem.message ?? ""] : [],
+        );
+      assert.isTrue(notices.some((notice) => notice.includes("T3 Code stopped this turn")));
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(
+        ModHost.ModHost,
+        ModHost.ModHost.of({
+          listens: () => true,
+          hears: () => true,
+          dispatch: async () => ({ answer: { deny: "No weeds." }, by: ["Garden guard"] }),
+          statuses: () => new Map(),
+          problemOf: () => undefined,
+          provide: () => {},
+          statusChanges: Stream.empty,
+          call: () => Effect.die("unused"),
+          streamState: () => Stream.empty,
+        }),
+      ),
+      Effect.provide(layerAdapterTest),
+    ),
   );
 
   // regression: #51192 a UserPromptSubmit hook's systemMessage warning never reached the chat

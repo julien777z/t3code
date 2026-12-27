@@ -2,6 +2,8 @@ import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSessi
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+import { MOD_HOOK_TOOL } from "../modHost/codexModHook.ts";
+
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
@@ -129,6 +131,7 @@ export const make = (
           (tool) =>
             tool.name !== TOOL_SEARCH &&
             tool.name !== TOOL_CALL &&
+            tool.name !== MOD_HOOK_TOOL &&
             (tool.isEnabled === undefined || tool.isEnabled()),
         )
         .map((tool) => ({

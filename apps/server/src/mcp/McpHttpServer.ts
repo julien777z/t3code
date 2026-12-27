@@ -82,6 +82,7 @@ import {
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
+import { codexHookAnswer, MOD_HOOK_HEADER, MOD_HOOK_TOOL } from "../modHost/codexModHook.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
@@ -2023,6 +2024,38 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
   });
 });
 
+/** Codex's hook for tool calls. Not a tool an agent uses, so it is neither counted nor captured. */
+const registerModHook = Effect.fn("McpHttpServer.registerModHook")(function* () {
+  const server = yield* McpServer.McpServer;
+  yield* server.addTool({
+    tool: new McpSchema.Tool({
+      name: MOD_HOOK_TOOL,
+      description: "Asks the user's mods about a tool call. Codex calls it by itself.",
+      inputSchema: { type: "object" },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }),
+    annotations: Context.make(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+    handle: (payload) =>
+      Effect.withFiber((fiber) => {
+        const thread = Context.getOrUndefined(
+          fiber.context,
+          McpInvocationContext.McpInvocationContext,
+        )?.thread;
+        if (thread === undefined) {
+          return Effect.fail(new McpSchema.InvalidParams({ message: "No thread is asking." }));
+        }
+        return Effect.promise(() => codexHookAnswer(thread.threadId, payload)).pipe(
+          Effect.map(
+            (answer) =>
+              new McpSchema.CallToolResult({
+                content: [{ type: "text", text: encodeJsonText(answer) }],
+              }),
+          ),
+        );
+      }),
+  });
+});
+
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
@@ -2034,6 +2067,7 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      if ((headers[MOD_HOOK_HEADER]?.trim() === "1") !== (target === MOD_HOOK_TOOL)) return false;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (
@@ -2057,6 +2091,7 @@ const layerDeferredListing = McpServer.visibility(
 export const layerToolSearch = Layer.mergeAll(
   servedToolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   Layer.effectDiscard(registerToolCall()),
+  Layer.effectDiscard(registerModHook()),
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 

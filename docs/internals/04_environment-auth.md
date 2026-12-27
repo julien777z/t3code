@@ -173,7 +173,10 @@ A mod's `code` runs in its own Node process ([`modHost/`](../../apps/server/src/
 
 - A hook that ends in `.catch` is a guard. While its mod cannot answer (starting, restarting, failed), the server refuses in its place. The last registered guards are kept in `<state>/ui-mod-data/<id>.json` until a new version registers its own, so an approved edit that does not start leaves them in force.
 - What a mod did to a message is stored on the message (`modOutcome`). Everything that hands a user's words to a provider goes through `messageAsSent` or `itemsAsSent`, so removed text and refused attachments do not come back through a retry, a handoff or a fork.
-- A rewritten tool call goes to Claude without a permission decision. With `allow`, Claude would skip the question the thread's mode asks.
+- A mod never gives a permission. A rewritten call goes to Claude and Copilot without a decision, since with `allow` they would skip the question the thread's mode asks. Codex drops a rewrite without `allow`, and with it still asks. Pi's extension asks the mods before it asks the user.
+- Copilot and Codex run a tool whose hook fails, so T3 Code answers every failure of its own with a refusal. If Codex cannot reach T3 Code at all, that one call runs, and T3 Code stops the turn.
+- Codex asks through a hidden tool on a third registration of T3's MCP server ([`codexModHook.ts`](../../apps/server/src/modHost/codexModHook.ts)). The thread's own token says who asks, so nothing new can leak. T3 Code trusts only its own hooks, by the hashes Codex reports, and only in the settings of the threads it starts. It never writes to the user's Codex config.
+- A mod file that is there but cannot be read is not a missing one: the last version read stays in force, and without one the calls it may guard are refused.
 
 Mod pages run in an iframe with `sandbox="allow-scripts"` and a CSP that blocks every load. Two ways out remain in Chromium: a page can navigate its own frame to an address, and WebRTC ignores CSP. Deleting `RTCPeerConnection` does not help, because a nested `srcdoc` frame has a fresh one. A page can therefore send out what it was given, which is why the bridge hands it only the thread's title, project, branch and status, never messages, and why Review shows the code.
 

@@ -80,6 +80,8 @@ export class ModHost extends Context.Service<
   {
     /** Whether any mod could have a hook for this, so callers can skip the work. */
     readonly listens: (event: string, e: ModEvent) => boolean;
+    /** Whether a mod that is on has, or guards with, any hook for this event. */
+    readonly hears: (event: string) => boolean;
     /** Runs the event through the hooks of every mod that is on, then `core`. */
     readonly dispatch: (
       input: ModDispatch,
@@ -414,6 +416,17 @@ const make = Effect.gen(function* () {
         missingGuards(mod).some((hook) => matches(hook, event, e)),
     );
 
+  const hears: ModHost["Service"]["hears"] = (event) =>
+    !started ||
+    [...blocked.values()].some(
+      ({ guards }) => guards === null || guards.some((guard) => guard.event === event),
+    ) ||
+    [...running.values()].some(
+      (mod) =>
+        mod.status.state === "starting" ||
+        [...mod.hooks, ...missingGuards(mod)].some((hook) => hook.event === event),
+    );
+
   const dispatch: ModHost["Service"]["dispatch"] = async ({ event, e, core, signal, only }) => {
     await startedUp.promise;
     if (!started) {
@@ -583,6 +596,7 @@ const make = Effect.gen(function* () {
     call,
     streamState,
     listens,
+    hears,
     dispatch,
     statuses: () => new Map([...running.values()].map(({ id, status }) => [id, status])),
   });

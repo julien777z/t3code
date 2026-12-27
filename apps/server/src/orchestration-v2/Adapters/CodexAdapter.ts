@@ -154,6 +154,15 @@ import {
   resolveAttachmentPath,
   resolveAttachmentPathById,
 } from "../../attachmentStore.ts";
+import {
+  answerCodexHooks,
+  MOD_HOOK_HEADER,
+  MOD_HOOK_SERVER,
+  MOD_HOOK_TOOL,
+} from "../../modHost/codexModHook.ts";
+import * as ModHost from "../../modHost/ModHost.ts";
+import { makeModToolCalls } from "../../modHost/ModToolCalls.ts";
+import type { ModToolCalls } from "@t3tools/provider-core/server/modToolCalls";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
@@ -1871,6 +1880,7 @@ const CODEX_T3_DIRECT_MCP_SERVER = "t3-code-direct";
 const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
   CODEX_T3_MCP_SERVER,
   CODEX_T3_DIRECT_MCP_SERVER,
+  MOD_HOOK_SERVER,
 ]);
 const CODEX_DIRECT_ONLY_T3_TOOLS = [...McpProviderSession.CODEX_DIRECT_ONLY_T3_TOOLS];
 
@@ -1919,12 +1929,17 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  /** The trust Codex wants for T3's own hooks, by the name it gives each. Absent without them. */
+  readonly modHooks?: Readonly<Record<string, { readonly trusted_hash: string }>>;
+  /** The config was not read, so any name could be in it. */
+  readonly isUnread?: true;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
   defaultCompactLimit: false,
+  isUnread: true,
 };
 
 /** Names of the MCP servers in a `config/read` config. */
@@ -1935,7 +1950,7 @@ function codexMcpServerNames(config: {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { stdio: [], all: [], defaultCompactLimit };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -2005,6 +2020,19 @@ function codexThreadRuntimeParams(input: {
             enabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
             omit_tools_from: ["code_mode", "deferred"],
           },
+          ...(input.mcpServerNames?.modHooks === undefined
+            ? {}
+            : {
+                "hooks.state": input.mcpServerNames.modHooks,
+                [`mcp_servers.${MOD_HOOK_SERVER}`]: {
+                  ...t3Server,
+                  http_headers: { ...t3Server.http_headers, [MOD_HOOK_HEADER]: "1" },
+                  enabled_tools: [MOD_HOOK_TOOL],
+                  omit_tools_from: ["direct", "code_mode", "deferred"],
+                  // Codex runs a tool whose hook it cannot call.
+                  required: true,
+                },
+              }),
         };
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -2460,6 +2488,7 @@ export const openCodexAppServerClient: (
     launchArgs: resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
     cwd: yield* HostProcess.WorkingDirectory,
     environment,
+    modHooks: Option.isSome(yield* Effect.serviceOption(ModHost.ModHost)),
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
@@ -2883,6 +2912,40 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
+        const modHost = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
+        // Trusted here, by what Codex itself says they are, and never written to the user's config.
+        const modHooks = yield* Effect.cached(
+          ensureInitialized.pipe(
+            Effect.andThen(client.request("hooks/list", {})),
+            Effect.map(({ data }) =>
+              data
+                .flatMap(({ hooks }) => hooks)
+                .filter(
+                  (hook) =>
+                    hook.source === "sessionFlags" &&
+                    hook.handlerType === "mcpTool" &&
+                    hook.server === MOD_HOOK_SERVER &&
+                    hook.enabled,
+                ),
+            ),
+            Effect.map((hooks) =>
+              hooks.length === 0
+                ? undefined
+                : Object.fromEntries(
+                    hooks.map(({ key, currentHash }) => [key, { trusted_hash: currentHash }]),
+                  ),
+            ),
+            Effect.timeout("10 seconds"),
+            Effect.tapError((cause) => Effect.logWarning("codex.mod-hooks-unread", { cause })),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        );
+        const withModHooks = (names: CodexMcpServerNames) =>
+          modHost === undefined
+            ? Effect.succeed(names)
+            : Effect.map(modHooks, (trusted) =>
+                trusted === undefined ? names : { ...names, modHooks: trusted },
+              );
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2899,6 +2962,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             ),
             withAppServerDeadline("config/read"),
+            Effect.flatMap(withModHooks),
           );
         // An administrator can allow servers by command, which Codex sees only if it starts them.
         const unmanaged = yield* Effect.cached(
@@ -2916,11 +2980,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           codexServers: CodexMcpServerNames,
         ) {
           if (threadId === null) return undefined;
+          answerModHooks(threadId, codexServers.modHooks !== undefined);
           const session = yield* mcpSessions.read(threadId);
           // Codex merges our entry into its own of that name, and one with both a command and a URL
           // fails the thread. Without its config, any name could clash.
           const clashes = (name: string) =>
-            codexServers === NO_CODEX_MCP_SERVER_NAMES || codexServers.all.includes(name);
+            codexServers.isUnread === true || codexServers.all.includes(name);
           const servers = session?.tools?.servers.map((server) =>
             clashes(server.name) ? { ...server, eager: true } : server,
           );
@@ -2969,6 +3034,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
         );
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
+        const runFork = Effect.runForkWith(yield* Effect.context<never>());
+        const modToolCalls = new Map<ThreadId, ModToolCalls>();
+        const modAnswering: Array<() => void> = [];
+        yield* Effect.addFinalizer(() => Effect.sync(() => modAnswering.forEach((stop) => stop())));
+        let isAskingMods = false;
+        const answerModHooks = (threadId: ThreadId, isAsking: boolean) => {
+          isAskingMods = isAsking;
+          if (modHost === undefined || modToolCalls.has(threadId)) return;
+          const calls = makeModToolCalls(modHost, threadId, ({ id, notice }) => {
+            runFork(
+              Effect.gen(function* () {
+                const context = [...(yield* Ref.get(activeTurns)).values()].findLast(
+                  (turn) => turn.projectionThreadId === threadId,
+                );
+                if (context === undefined) return;
+                yield* emitSystemNotice(context, `mod:${id}`, "Mod", notice, "info");
+              }).pipe(Effect.ignoreCause({ log: true })),
+            );
+          });
+          modToolCalls.set(threadId, calls);
+          modAnswering.push(answerCodexHooks(threadId, calls, () => isAskingMods));
+        };
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const pendingMcpStartup = new Map<string, Map<string, boolean | null>>();
         // By native thread. An ended load stays until the next one, so late reports find it ended.
@@ -4172,7 +4259,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           nativeItemId: string,
           title: string,
           message: string,
-          level?: "warning",
+          level?: "warning" | "info",
         ) {
           const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
           yield* emitProviderEvent({
@@ -6638,6 +6725,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.gen(function* () {
             if (payload.turnId == null) return;
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
+            if (
+              payload.run.status === "failed" &&
+              payload.run.handlerType === "mcpTool" &&
+              payload.run.source === "sessionFlags" &&
+              payload.run.entries.some(({ text }) => text.includes(MOD_HOOK_SERVER)) &&
+              modHost?.hears("tool.call")
+            ) {
+              // Codex runs a tool whose hook it could not call. No more may run unseen.
+              if (context !== undefined) {
+                yield* emitSystemNotice(
+                  context,
+                  `mod-hook-failed:${payload.turnId}`,
+                  "Mods",
+                  "Codex could not ask your mods about a tool call and ran it, so T3 Code stopped this turn.",
+                  "warning",
+                );
+              }
+              yield* client
+                .request("turn/interrupt", { threadId: payload.threadId, turnId: payload.turnId })
+                .pipe(Effect.ignore({ log: true }), Effect.forkIn(scope));
+              return;
+            }
             if (context?.providerThread.nativeThreadRef?.nativeId !== payload.threadId) return;
             const entryText = (kind: string) =>
               payload.run.entries
@@ -9169,6 +9278,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
+            for (const calls of modToolCalls.values()) calls.end({ agentId: payload.turn.id });
             const compacted = yield* Ref.modify(threadsAwaitingContextRestore, (current) => {
               if (!current.has(payload.threadId)) return [false, current] as const;
               const next = new Set(current);
@@ -9562,7 +9672,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
+            const mcpServerNames =
+              config === undefined ? undefined : yield* withModHooks(codexMcpServerNames(config));
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
