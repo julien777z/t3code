@@ -24,6 +24,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import type { ModToolCalls } from "@t3tools/provider-core/server/modToolCalls";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -46,6 +47,7 @@ import * as Stream from "effect/Stream";
 import { CopilotProviderCapabilities } from "./capabilities.ts";
 import { copilotImages } from "./images.ts";
 import { makeMcpSignIn } from "./mcpSignIn.ts";
+import { copilotToolHooks } from "./modToolHooks.ts";
 import {
   COPILOT_AUTO_MODEL,
   copilotAgent,
@@ -298,6 +300,7 @@ interface ThreadState {
   readonly agentTurns: Map<string, ActiveTurn>;
   /** Problems reported while no turn ran, such as a session start hook that failed. */
   readonly notices: Array<SideProblem>;
+  readonly modToolCalls: ModToolCalls | undefined;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
   context: { readonly usedTokens: number; readonly maxTokens: number } | undefined;
@@ -346,6 +349,7 @@ const withGuidance = ({
 interface SideProblem {
   readonly id: string;
   readonly message: string;
+  readonly level?: "info";
 }
 
 /** What went wrong without ending the turn, or undefined for an event that reports no problem. */
@@ -1027,13 +1031,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         yield* refreshUsageLimits;
       });
 
-      const settleTurn = (state: ThreadState, turn: ActiveTurn) =>
-        finalizeTurn(
+      const settleTurn = (state: ThreadState, turn: ActiveTurn) => {
+        state.modToolCalls?.end({ agentId: undefined });
+        return finalizeTurn(
           state,
           turn,
           turn.interrupted ? "interrupted" : turn.failure === undefined ? "completed" : "failed",
           turn.failure,
         );
+      };
 
       /** Settles a turn Copilot should have ended by itself, unless something changed meanwhile. */
       const settleTurnAfter = (
@@ -1735,6 +1741,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           return yield* holdForWake(state, input);
         }
         const { event } = input;
+        // The mods heard of its result before this, unless the tool did not run.
+        if (event.type === "tool.execution_complete") {
+          state.modToolCalls?.end({ id: event.data.toolCallId });
+        }
         if (SETTLED_REQUEST_EVENTS.has(event.type) && "requestId" in event.data) {
           return yield* dismissRequest(state, `${state.nativeId}:${event.data.requestId}`);
         }
@@ -1914,6 +1924,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         Effect.sync(() => {
           lost = true;
           for (const pending of pendingRequests.values()) pending.request.cancel();
+          for (const { modToolCalls } of threads.values()) modToolCalls?.end("everyone");
         }),
       );
 
@@ -2235,7 +2246,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             // It starts whatever command the project's `.github/lsp.json` names.
             ...(config.trusted ? {} : { excludedTools: ["lsp"] }),
           },
-          hooks: { enableRepositoryHooks: config.trusted },
+          hooks: {
+            enableRepositoryHooks: config.trusted,
+            ...(state.modToolCalls === undefined
+              ? {}
+              : { handlers: copilotToolHooks(state.modToolCalls) }),
+          },
           filesystem: {
             additionalDirectories: [...config.extraRoots, host.paths.attachmentsDir],
             // A checkout's own hooks and servers run unasked, so only unrestricted threads load them.
@@ -2530,6 +2546,23 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             finishedAgents: new Map(),
             agentTurns: new Map(),
             notices: [],
+            modToolCalls: host.modToolCalls?.(appThreadId, ({ id, notice }) => {
+              void runPromise(
+                Effect.suspend(() => {
+                  const change = { id: `mod:${id}`, message: notice, level: "info" as const };
+                  if (state.turn !== null) {
+                    return projection.emitNotice(
+                      state.turn.lane,
+                      change.id,
+                      change.message,
+                      change.level,
+                    );
+                  }
+                  if (state.notices.length < MAX_HELD_NOTICES) state.notices.push(change);
+                  return Effect.void;
+                }).pipe(permit.withPermits(1), Effect.ignoreCause({ log: true })),
+              );
+            }),
             taskRevision: 0,
             shells: new Map(),
             context: undefined,
@@ -2727,8 +2760,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           status: "active",
         };
         yield* publishThread(state);
-        for (const { id, message } of state.notices.splice(0)) {
-          yield* projection.emitNotice(turn.lane, id, message);
+        for (const { id, message, level } of state.notices.splice(0)) {
+          yield* projection.emitNotice(turn.lane, id, message, level);
         }
         if (reply !== undefined) {
           yield* projection.completeText(turn.lane, "assistant", "command", reply);

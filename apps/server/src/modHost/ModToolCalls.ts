@@ -52,6 +52,8 @@ export function makeModToolCalls(
     holds: (id) => parked.has(id),
     before: async (call, signal) => {
       const e = eventOf(threadId, call);
+      // Some models count their calls from zero again, so an older one may still have this id.
+      parked.get(call.id)?.ran.resolve({ deny: "The tool did not run." });
       if (!host.listens("tool.call", e)) return {};
       const ran = Promise.withResolvers<ModAnswer>();
       const reached = Promise.withResolvers<{
@@ -82,17 +84,19 @@ export function makeModToolCalls(
       });
       return { input };
     },
-    after: async (id, result, isError) => {
+    after: async (id, result, isError, isFixed = false) => {
       const call = parked.get(id);
       if (call === undefined) return {};
       parked.delete(id);
       call.ran.resolve({ result, ...(isError ? { isError } : {}) });
       const { deny, context, ...answer } = await call.answer;
       const { by } = await call.dispatched;
-      if (deny !== undefined || !same(answer.result, result)) {
+      const isChanged = deny !== undefined || !same(answer.result, result);
+      if (isChanged) {
+        const did = isFixed ? "could not change" : deny === undefined ? "changed" : "withheld";
         onChanged({
           id: `${id}:result`,
-          notice: `${by.join(", ") || "A mod"} ${deny === undefined ? "changed" : "withheld"} what the agent saw of this ${call.call.tool} call's result.`,
+          notice: `${by.join(", ") || "A mod"} ${did} what the agent saw of this ${call.call.tool} call's ${isFixed ? "error" : "result"}.`,
         });
       }
       if (typeof context === "string") {
@@ -103,10 +107,10 @@ export function makeModToolCalls(
       }
       return {
         ...(typeof context === "string" ? { context } : {}),
-        ...(deny !== undefined
-          ? { result: `The tool ran, and a mod withheld its result: ${deny}` }
-          : same(answer.result, result)
-            ? {}
+        ...(isFixed || !isChanged
+          ? {}
+          : deny !== undefined
+            ? { result: `The tool ran, and a mod withheld its result: ${deny}` }
             : { result: answer.result }),
       };
     },

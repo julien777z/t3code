@@ -97,7 +97,7 @@ export function claudeToolHooks(
           async (input) => {
             if (input.hook_event_name !== "PostToolUseFailure") return {};
             const { hook_event_name: hookEventName, error, tool_use_id: id } = input;
-            const { context } = await calls.after(id, error, true);
+            const { context } = await calls.after(id, error, true, true);
             return context === undefined
               ? {}
               : { hookSpecificOutput: { hookEventName, additionalContext: context } };

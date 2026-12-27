@@ -21,7 +21,13 @@ export interface AfterTool {
 /** Runs one thread's tool calls through the mods that are on. */
 export interface ModToolCalls {
   readonly before: (call: ToolCall, signal?: AbortSignal) => Promise<BeforeTool>;
-  readonly after: (id: string, result: unknown, isError: boolean) => Promise<AfterTool>;
+  readonly after: (
+    id: string,
+    result: unknown,
+    isError: boolean,
+    /** The agent gets this result whatever a mod answers, so only `context` can be added. */
+    isFixed?: boolean,
+  ) => Promise<AfterTool>;
   /** Whether a mod waits to hear how this call went. */
   readonly holds: (id: string) => boolean;
   /**
