@@ -156,7 +156,7 @@ export function UiModDrawn(props: {
   const isHeader = props.row?.place === "header";
   const isReplaced = !isHeader && !keepsOriginal(drawing);
   return (
-    <View className={isHeader ? "mb-2 rounded-xl bg-card px-4 py-2" : undefined}>
+    <View className={isHeader ? "mx-4 mb-2 rounded-xl bg-card px-4 py-2" : undefined}>
       {isReplaced && showsOriginal ? (
         props.children
       ) : (

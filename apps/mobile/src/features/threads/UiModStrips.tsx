@@ -49,7 +49,7 @@ export function UiModStrips(props: {
       {pending.map((mod) => (
         <View
           key={mod.id}
-          className="mb-2 flex-row items-center gap-3 rounded-xl bg-card px-4 py-2"
+          className="mx-4 mb-2 flex-row items-center gap-3 rounded-xl bg-card px-4 py-2"
         >
           <Text className="min-w-0 flex-1 text-foreground" numberOfLines={2}>
             <T>
@@ -66,7 +66,7 @@ export function UiModStrips(props: {
         strip ? (
           <View
             key={`${id}:${strip.page}`}
-            className="mb-2 overflow-hidden rounded-xl bg-card"
+            className="mx-4 mb-2 overflow-hidden rounded-xl bg-card"
             style={{ height: strip.height }}
           >
             <UiModPageView

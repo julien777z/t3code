@@ -19,7 +19,12 @@ An update merges upstream into it through a pull request. Never rebase or force-
 3. Look for new upstream code that goes around the mods. It merges cleanly and breaks them silently:
    - a new way a user's words or attachments reach a provider, which must go through
      `messageAsSent` or `itemsAsSent` in `apps/server/src/modHost/modOutcome.ts`;
-   - a change to Claude's tool hooks, turn start or steering;
+   - a change to turn start or steering, or to how Claude, Codex, Copilot or Pi asks before a tool
+     (`claudeToolHooks.ts`, `codexModHook.ts`, `modToolHooks.ts` and Pi's `mcpExtensionSource.ts`).
+     A newer Codex, Copilot or Pi can change its hooks without a change here;
+   - a new way T3 Code gives an agent instructions, which must go through `composeInstructions`;
+   - a new kind of row, or a new message box, that does not draw through `UiModDrawn` or mount
+     `UiModTyping` and `UiModStrips`;
    - renamed `data-` attributes that mod styles use (`THEME_CSS_HOOKS`);
    - a changed screen on one client, where mods show on web and both phone apps.
 
@@ -38,6 +43,7 @@ An update merges upstream into it through a pull request. Never rebase or force-
    - nothing shows before you approve it in Review;
    - the panel's button reaches its code, and the background and strip show;
    - the rewritten command runs, the refused one does not, and the thread says so;
+   - a drawn message, a suggestion while typing and a command the mod adds work;
    - `t3_ui_audit` reports nothing the mod caused.
 3. When upstream or the resolution touched `apps/mobile`, `apps/mobile-nitro`, or the
    `client-runtime`, `contracts` or `shared` packages they use, run the phone apps on an Android
