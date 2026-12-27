@@ -203,7 +203,7 @@ import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ModHost from "../../modHost/ModHost.ts";
 import { claudeToolHooks } from "../../modHost/claudeToolHooks.ts";
-import { makeModToolCalls } from "../../modHost/ModToolCalls.ts";
+import { makeModToolCalls, type ModToolCalls } from "../../modHost/ModToolCalls.ts";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -8183,6 +8183,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         let announcedTurn: ActiveClaudeTurnContext | null = null;
         // Completes when a turn is announced or a wake is retired; replaced each time.
         let turnChange = Deferred.makeUnsafe<void>();
+        // Of the live query. Its hooks wait for tools that nobody will report on once it ends.
+        let endModToolCalls: ModToolCalls["end"] = () => {};
+        yield* Effect.addFinalizer(() => Effect.sync(() => endModToolCalls("everyone")));
         const announceTurnChange = Effect.suspend(() => {
           const changed = turnChange;
           turnChange = Deferred.makeUnsafe<void>();
@@ -16939,14 +16942,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const modToolCalls = Option.getOrUndefined(
             Option.map(yield* Effect.serviceOption(ModHost.ModHost), (host) =>
-              makeModToolCalls(host, turnInput.threadId),
+              makeModToolCalls(host, turnInput.threadId, ({ id, notice }) => {
+                void runPromise(
+                  Effect.gen(function* () {
+                    const active = yield* Ref.get(activeTurn);
+                    const turn = active ?? (yield* Ref.get(queryContext))?.lastTurn ?? null;
+                    if (turn === null) return;
+                    yield* emitSystemNotice(turn, `mod:${id}`, notice, {
+                      level: "info",
+                      sessionScoped: active === null,
+                    });
+                  }).pipe(Effect.ignoreCause({ log: true })),
+                );
+              }),
             ),
           );
+          endModToolCalls("everyone");
+          endModToolCalls = (whose) => modToolCalls?.end(whose);
           const onStop: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
-                // What was refused, or never answered for, will not be heard of again.
-                if (hookInput.hook_event_name === "Stop") modToolCalls?.end();
+                // What was refused, or never answered for, will not be heard of again. Subagents
+                // work on in the background.
+                if (hookInput.hook_event_name === "Stop") modToolCalls?.end({ agentId: undefined });
                 const activeNativeThreadId =
                   (yield* Ref.get(queryContext))?.nativeThreadId ?? nativeThreadId;
                 if (hookInput.hook_event_name === "Stop" && hookInput.session_crons !== undefined) {
@@ -18303,6 +18321,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const interruptTurn = Effect.fn("ClaudeAdapter.interruptTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterInterruptInput) {
+            endModToolCalls({ agentId: undefined });
             const existing = yield* Ref.get(queryContext);
             const currentTurn = yield* Ref.get(activeTurn);
             const requestedNativeThreadId =

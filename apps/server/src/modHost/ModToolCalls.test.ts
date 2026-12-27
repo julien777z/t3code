@@ -7,7 +7,10 @@ import { claudeToolHooks } from "./claudeToolHooks.ts";
 import type { ModAnswer, ModDispatch } from "./ModHost.ts";
 import { makeModToolCalls } from "./ModToolCalls.ts";
 
-const callsThrough = (dispatch: (input: ModDispatch) => Promise<ModAnswer>) =>
+const callsThrough = (
+  dispatch: (input: ModDispatch) => Promise<ModAnswer>,
+  onChanged: (change: { readonly notice: string }) => void = () => {},
+) =>
   makeModToolCalls(
     {
       listens: () => true,
@@ -17,6 +20,7 @@ const callsThrough = (dispatch: (input: ModDispatch) => Promise<ModAnswer>) =>
       streamState: () => Stream.empty,
     },
     ThreadId.make("thread-beds"),
+    onChanged,
   );
 const water = { id: "call-1", tool: "Bash", input: { command: "water bed one" } };
 
@@ -32,10 +36,32 @@ describe("makeModToolCalls", () => {
     expect(await calls.after("call-1", "wet", false)).toEqual({ result: "dry" });
 
     await calls.before({ ...water, id: "call-2" });
-    calls.end();
+    calls.end({ agentId: undefined });
     await expect.poll(() => seen.length).toBe(2);
     expect(seen).toEqual([{ result: "wet" }, { deny: "The tool did not run." }]);
     expect(await calls.after("call-2", "late", false)).toEqual({});
+  });
+
+  it("leaves a tool's own fields of the same names alone, and tells the user of a change", async () => {
+    const notices: Array<string> = [];
+    const input = { thread: "garden", tool: "hose", bed: "one" };
+    const unchanged = callsThrough(({ e, core }) => core(e));
+    expect(await unchanged.before({ id: "call-1", tool: "mcp__water", input })).toEqual({});
+    const changed = callsThrough(
+      ({ e, core }) => core({ ...e, bed: "two" }),
+      ({ notice }) => notices.push(notice),
+    );
+    expect(await changed.before({ id: "call-2", tool: "mcp__water", input })).toEqual({
+      input: { ...input, bed: "two" },
+    });
+    expect(notices).toHaveLength(1);
+  });
+
+  it("keeps a background subagent's call open when the thread's own turn ends", async () => {
+    const calls = callsThrough(async ({ e, core }) => ({ ...(await core(e)), result: "hidden" }));
+    await calls.before({ ...water, agentId: "gardener" });
+    calls.end({ agentId: undefined });
+    expect(await calls.after("call-1", "secret", false)).toEqual({ result: "hidden" });
   });
 
   it("never gives Claude a permission decision with a rewrite", async () => {

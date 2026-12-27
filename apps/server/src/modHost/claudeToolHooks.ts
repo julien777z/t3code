@@ -37,7 +37,10 @@ export function claudeToolHooks(
           async (input, _id, { signal }) => {
             if (input.hook_event_name !== "PreToolUse" || !isRecord(input.tool_input)) return {};
             const { hook_event_name: hookEventName, tool_name: tool, tool_use_id: id } = input;
-            const before = await calls.before({ id, tool, input: input.tool_input }, signal);
+            const before = await calls.before(
+              { id, tool, input: input.tool_input, agentId: input.agent_id },
+              signal,
+            );
             if ("deny" in before) {
               return {
                 hookSpecificOutput: {
@@ -50,6 +53,16 @@ export function claudeToolHooks(
             return before.input === undefined
               ? {}
               : { hookSpecificOutput: { hookEventName, updatedInput: { ...before.input } } };
+          },
+        ],
+      },
+    ],
+    SubagentStop: [
+      {
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name === "SubagentStop") calls.end({ agentId: input.agent_id });
+            return {};
           },
         ],
       },

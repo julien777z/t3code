@@ -59,6 +59,7 @@ export class ModHost extends Context.Service<
 >()("t3/modHost/ModHost") {}
 
 const MAX_RESTARTS = 3;
+const HEALTHY_AFTER = Duration.minutes(5);
 const EVENT_LIMIT_MS = 60_000;
 
 /** What one mod keeps on the server: its own values, and the guards it last registered. */
@@ -102,6 +103,8 @@ interface Running {
   /** Settles when the mod has registered, or cannot. */
   settled: ReturnType<typeof Promise.withResolvers<void>>;
   data: ModData;
+  /** Its writes, one after another, so an older value never lands last. */
+  saving: Promise<unknown>;
   state: UiModState;
 }
 
@@ -133,11 +136,14 @@ const make = Effect.gen(function* () {
       }),
       Effect.orElseSucceed(() => NO_DATA),
     );
-  const saveData = (mod: Running) =>
-    encodeModData(mod.data).pipe(
-      Effect.flatMap((contents) =>
-        writeFileStringAtomically({ filePath: dataPath(mod.id), contents }),
-      ),
+  const saveData = (mod: Running): Promise<void> => {
+    const written = mod.saving.then(() => run(writeData(mod.id, mod.data)));
+    mod.saving = written.catch(() => {});
+    return written;
+  };
+  const writeData = (id: UiModId, data: ModData) =>
+    encodeModData(data).pipe(
+      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: dataPath(id), contents })),
     );
 
   const requests: Readonly<
@@ -150,54 +156,69 @@ const make = Effect.gen(function* () {
         throw new Error("A mod may keep at most 1 MB.");
       }
       mod.data = { ...mod.data, store };
-      await run(saveData(mod));
+      await saveData(mod);
     },
     "store.delete": async (mod, [key]) => {
       const { [String(key)]: _removed, ...store } = mod.data.store;
       mod.data = { ...mod.data, store };
-      await run(saveData(mod));
+      await saveData(mod);
     },
   };
 
   const launch = (mod: Running) => {
     mod.status = { state: "starting" };
     setState(mod, {});
-    mod.process = startModProcess(mod, {
-      onReady: (hooks) => {
-        mod.hooks = hooks;
-        mod.status = { state: "running" };
-        const guards = hooks
-          .filter(({ guard }) => guard)
-          .map(({ event, matcher }) => ({ event, matcher }));
-        mod.data = { ...mod.data, guards: { code: mod.codeHash, hooks: guards } };
-        // Before anything counts on it: a restart of the server must know what it guards.
-        void run(saveData(mod).pipe(Effect.ignore({ log: true }))).then(() =>
-          mod.settled.resolve(),
-        );
-      },
-      onDown: (reason) => {
-        mod.process = null;
-        log(mod.id, reason);
-        if (mod.restarts >= MAX_RESTARTS) mod.status = { state: "failed", reason };
-        else {
-          mod.status = { state: "restarting", reason };
-          void run(Effect.sleep(Duration.millis(500 * 4 ** mod.restarts))).then(() => {
-            if (!mod.stopped) launch(mod);
+    const { id, name, code } = mod;
+    const started = startModProcess(
+      { id, name, code },
+      {
+        onReady: (hooks) => {
+          mod.hooks = hooks;
+          mod.status = { state: "running" };
+          const guards = hooks
+            .filter(({ guard }) => guard)
+            .map(({ event, matcher }) => ({ event, matcher }));
+          mod.data = { ...mod.data, guards: { code: mod.codeHash, hooks: guards } };
+          // Before anything counts on it: a restart of the server must know what it guards.
+          void saveData(mod)
+            .catch((cause: unknown) => log(mod.id, String(cause)))
+            .then(() => mod.settled.resolve());
+          // One crash now and then is not a mod that cannot run.
+          void run(Effect.sleep(HEALTHY_AFTER)).then(() => {
+            if (mod.process === started) mod.restarts = 0;
           });
-          mod.restarts += 1;
-        }
-        mod.settled.resolve();
+        },
+        onDown: (reason) => {
+          mod.process = null;
+          log(mod.id, reason);
+          if (mod.restarts >= MAX_RESTARTS) mod.status = { state: "failed", reason };
+          else {
+            mod.status = { state: "restarting", reason };
+            void run(Effect.sleep(Duration.millis(500 * 4 ** mod.restarts))).then(() => {
+              if (!mod.stopped) launch(mod);
+            });
+            mod.restarts += 1;
+          }
+          mod.settled.resolve();
+        },
+        onLog: (text) => log(mod.id, text),
+        // It crossed the process boundary as JSON.
+        onState: (key, value) => {
+          const state = { ...mod.state, [key]: value as Schema.Json };
+          if (JSON.stringify(state).length > MAX_STORE_CHARS) {
+            return log(mod.id, "A mod may share at most 1 MB of state. This change is left out.");
+          }
+          setState(mod, state);
+        },
+        onRequest: ({ noun, method, args }) => {
+          const answer = requests[`${noun}.${method}`];
+          return answer === undefined
+            ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
+            : answer(mod, args);
+        },
       },
-      onLog: (text) => log(mod.id, text),
-      // It crossed the process boundary as JSON.
-      onState: (key, value) => setState(mod, { ...mod.state, [key]: value as Schema.Json }),
-      onRequest: ({ noun, method, args }) => {
-        const answer = requests[`${noun}.${method}`];
-        return answer === undefined
-          ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
-          : answer(mod, args);
-      },
-    });
+    );
+    mod.process = started;
   };
 
   const stop = (mod: Running) => {
@@ -215,6 +236,12 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
+    // Read before anything stops. From here to the end nothing waits, so a mod that is replaced
+    // guards without a gap.
+    const data = new Map<UiModId, ModData>();
+    for (const [id, { code }] of wanted) {
+      if (running.get(id)?.code !== code) data.set(id, yield* readData(id));
+    }
     for (const mod of running.values()) {
       if (wanted.get(mod.id)?.code !== mod.code) stop(mod);
     }
@@ -231,7 +258,8 @@ const make = Effect.gen(function* () {
         restarts: 0,
         stopped: false,
         settled: Promise.withResolvers<void>(),
-        data: yield* readData(id),
+        data: data.get(id) ?? NO_DATA,
+        saving: Promise.resolve(),
         state: {},
       };
       running.set(id, mod);
@@ -258,7 +286,10 @@ const make = Effect.gen(function* () {
   const dispatch: ModHost["Service"]["dispatch"] = async ({ event, e, core, signal, only }) => {
     // A mod that is starting registers in moments, or is given up on after ten seconds.
     await Promise.all([...running.values()].map((mod) => mod.settled.promise));
-    const asked = [...running.values()].filter((mod) => only === undefined || mod.id === only);
+    // By id, so a mod that was edited keeps its place.
+    const asked = [...running.values()]
+      .filter((mod) => only === undefined || mod.id === only)
+      .toSorted((left, right) => (left.id < right.id ? -1 : 1));
     const down = asked.find((mod) => missingGuards(mod).some((hook) => matches(hook, event, e)));
     if (down !== undefined) {
       return {

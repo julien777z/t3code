@@ -16,7 +16,7 @@ const withHost = <A, E>(
   body: (
     host: ModHost.ModHost["Service"],
     mods: UiMods.UiModService["Service"],
-  ) => Effect.Effect<A, E>,
+  ) => Effect.Effect<A, E, FileSystem.FileSystem | ServerConfig.ServerConfig>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -108,12 +108,25 @@ describe("ModHost", () => {
   it.live("keeps what a mod stores, and forgets it with the mod", () =>
     withHost(
       {
-        counter: `export const register = (on) => on("prompt.submit", async ($, e, next) => { const count = ((await $.store.get("count")) ?? 0) + 1; await $.store.set("count", count); return next({ text: "#" + count }); });`,
+        counter: `let bursts = 0; export const register = (on) => { on("burst", ($) => $.store.set("burst", ++bursts)); on("prompt.submit", async ($, e, next) => { const count = ((await $.store.get("count")) ?? 0) + 1; await $.store.set("count", count); return next({ text: "#" + count }); }); };`,
       },
       (host, mods) =>
         Effect.gen(function* () {
           yield* submit(host, "one");
           assert.deepEqual((yield* submit(host, "two")).reached, ["#2"]);
+          // Writes close together land in order.
+          yield* Effect.forEach(
+            Array.from({ length: 20 }),
+            () =>
+              Effect.promise(() =>
+                host.dispatch({ event: "burst", e: {}, core: async () => ({}) }),
+              ),
+            { concurrency: 20 },
+          );
+          const { uiModDataDir } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const saved = yield* fs.readFileString(`${uiModDataDir}/counter.json`);
+          assert.include(saved, '"store":{"count":2,"burst":20}');
           yield* mods.delete("counter");
           assert.deepEqual(yield* mods.list, []);
         }),

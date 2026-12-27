@@ -5,8 +5,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { isSlashCommandMessage } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ModHost from "./ModHost.ts";
+import { messageAsSent } from "./modOutcome.ts";
 
 type Message = OrchestrationV2ConversationMessage;
 type Outcome = NonNullable<Message["modOutcome"]>;
@@ -39,7 +42,9 @@ const isPrompt = (message: Message) =>
   message.delegatedCompletion === undefined &&
   message.idleCompaction === undefined &&
   message.notification === undefined &&
-  message.workflowScript !== true;
+  message.workflowScript !== true &&
+  // Providers run a command only as it was typed.
+  !isSlashCommandMessage(message);
 
 const eventOf = (message: Message) => ({
   text: message.text,
@@ -56,6 +61,7 @@ export const makeModPrompts = Effect.gen(function* () {
   const host = Option.getOrUndefined(yield* Effect.serviceOption(ModHost.ModHost));
   const eventSink = yield* EventSink.EventSinkV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
 
   /** Whether a mod may still change or refuse this message. */
   const isWaiting = (message: Message) =>
@@ -90,6 +96,20 @@ export const makeModPrompts = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const { threadId } = message;
     const notice = noticeOf(modOutcome, saysRefusal);
+    // The thread's row keeps it too: history for another provider is made from rows.
+    const { turnItems } = yield* projections
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemRunIds: [runId],
+      })
+      .pipe(
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () => Effect.succeed({ turnItems: [] }),
+        }),
+      );
+    const row = turnItems.find(
+      (item) => item.type === "user_message" && item.messageId === message.id,
+    );
     yield* eventSink.write({
       events: [
         {
@@ -100,6 +120,18 @@ export const makeModPrompts = Effect.gen(function* () {
           occurredAt: now,
           payload: { ...message, modOutcome },
         },
+        ...(row?.type !== "user_message"
+          ? []
+          : [
+              {
+                type: "turn-item.updated" as const,
+                id: yield* idAllocator.allocate.event({ threadId }),
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: { ...row, modOutcome },
+              },
+            ]),
         ...(notice === undefined
           ? []
           : [
@@ -141,10 +173,8 @@ export const makeModPrompts = Effect.gen(function* () {
     apply: Effect.fn("ModPrompts.apply")(function* (message: Message, delivery: Delivery) {
       const outcome = yield* decide(message, delivery);
       if (outcome === undefined) return { message, refused: undefined };
-      const text = [outcome.text ?? message.text, outcome.context]
-        .filter((part) => part !== undefined)
-        .join("\n\n");
-      return { message: { ...message, modOutcome: outcome, text }, refused: outcome.refused };
+      const decided = { ...message, modOutcome: outcome };
+      return { message: messageAsSent(decided) ?? decided, refused: outcome.refused };
     }),
   };
 });

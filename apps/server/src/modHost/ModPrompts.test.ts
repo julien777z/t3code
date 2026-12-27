@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ModHost from "./ModHost.ts";
+import { itemsAsSent } from "./modOutcome.ts";
 import { makeModPrompts } from "./ModPrompts.ts";
 
 const at = DateTime.makeUnsafe("2030-01-01T00:00:00.000Z");
@@ -54,5 +55,15 @@ it.effect("asks mods once per message and sends the same again after that", () =
     const again = yield* prompts.apply(stored, delivery);
     assert.strictEqual(again.message.text, "Water bed two");
     assert.strictEqual(asked, 1);
+
+    const command = yield* prompts.apply({ ...message, text: "/compact" }, delivery);
+    assert.strictEqual(command.message.text, "/compact");
+    assert.strictEqual(asked, 1);
+    // What another provider is given later.
+    const refused = { ...stored, modOutcome: { by: ["Swapper"], refused: "no" } };
+    assert.deepEqual(
+      itemsAsSent([stored, refused]).map(({ text }) => text),
+      ["Water bed two"],
+    );
   }).pipe(Effect.provide(Layer.merge(layerHost, makePersistenceLayers().layerAll)));
 });
