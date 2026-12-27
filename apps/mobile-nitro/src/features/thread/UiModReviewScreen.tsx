@@ -139,7 +139,7 @@ function ReviewBody(props: {
           <Text fontSize={15} color={theme.foreground}>
             {m(
               msg(
-                "It runs code on the machine T3 Code runs on, with your access to files and the network. Read the code before you approve.",
+                "It runs code on the machine T3 Code runs on, with your access to files and the network. It can read your threads and send them messages. Read the code before you approve.",
               ),
             )}
           </Text>

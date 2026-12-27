@@ -126,7 +126,8 @@ function ReviewBody(props: {
           <Text className="text-warning-foreground">
             <T>
               It runs code on the machine T3 Code runs on, with your access to files and the
-              network. Read the code before you approve.
+              network. It can read your threads and send them messages. Read the code before you
+              approve.
             </T>
           </Text>
         ) : null}

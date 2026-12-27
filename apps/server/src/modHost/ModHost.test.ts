@@ -202,6 +202,24 @@ describe("ModHost", () => {
     ),
   );
 
+  it.live("tells a mod why the server refused what it asked", () =>
+    withHost(
+      {
+        sender: `export const register = (on) => on("prompt.submit", async ($, e, next) => { try { await $.prompt.send("again"); } catch (error) { return next({ text: error.message }); } });`,
+      },
+      (host) =>
+        Effect.gen(function* () {
+          host.provide({
+            "prompt.send": ({ id }, [text], event) =>
+              Effect.fail(UiMods.uiModFailure(id, `No "${String(text)}" after "${event?.text}".`)),
+          });
+          assert.deepEqual((yield* submit(host, "Water bed one")).reached, [
+            'No "again" after "Water bed one".',
+          ]);
+        }),
+    ),
+  );
+
   it.live("answers a mod's own page and shares its state with it", () =>
     withHost(
       {

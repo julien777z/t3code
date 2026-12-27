@@ -33,6 +33,9 @@ fi
 echo "$(git rev-list --count "$last..$next") upstream commits: $last..$next"
 echo "Changed on both sides:"
 comm -12 <(git diff --name-only "$last" HEAD | sort) <(git diff --name-only "$last" "$next" | sort)
-git merge --no-commit --no-ff "$next" || echo "Resolve the conflicts above."
+if ! git merge --no-commit --no-ff "$next"; then
+  git rev-parse --quiet --verify MERGE_HEAD >/dev/null || { echo "The merge did not start." >&2; exit 1; }
+  echo "Resolve the conflicts above."
+fi
 echo "$next" >"$record"
 git add "$record"

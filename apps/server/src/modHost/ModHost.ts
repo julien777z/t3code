@@ -20,6 +20,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { type StoredUiMod, uiModFailure, UiModService } from "../uiMods.ts";
+import { forkParked } from "../serverActivation.ts";
 import { startBudget } from "./budget.ts";
 import { type ModHook, type ModProcess, startModProcess } from "./ModProcess.ts";
 
@@ -44,12 +45,17 @@ export interface ModDispatch {
   readonly only?: UiModId | undefined;
 }
 
+export interface ModCaller {
+  readonly id: UiModId;
+  readonly name: string;
+}
+
 /** Answers `$.<noun>.<method>(...)`, by that name. `event` is what the asking hook was given. */
 export type ModRequests = Readonly<
   Record<
     string,
     (
-      mod: UiModId,
+      mod: ModCaller,
       args: ReadonlyArray<unknown>,
       event: ModEvent | undefined,
     ) => Effect.Effect<unknown, Error>
@@ -247,7 +253,7 @@ const make = Effect.gen(function* () {
           const answer = requests[`${noun}.${method}`];
           const provided = more.get(`${noun}.${method}`);
           if (mod.stopped) return Promise.reject(new Error("This version of the mod is over."));
-          if (provided !== undefined) return run(provided(mod.id, args, event));
+          if (provided !== undefined) return run(provided(mod, args, event));
           return answer === undefined
             ? Promise.reject(new Error(`$.${noun}.${method} does not exist in T3 Code.`))
             : answer(mod, args);
@@ -326,7 +332,12 @@ const make = Effect.gen(function* () {
   const missingGuards = (mod: Running) =>
     mod.process !== null && mod.status.state === "running" ? [] : mod.kept.data.guards;
 
+  // Until the mods are read nobody knows what they guard, so events wait for that.
+  let started = false;
+  const startedUp = Promise.withResolvers<void>();
+
   const listens: ModHost["Service"]["listens"] = (event, e) =>
+    !started ||
     [...running.values()].some(
       (mod) =>
         mod.status.state === "starting" ||
@@ -335,6 +346,7 @@ const make = Effect.gen(function* () {
     );
 
   const dispatch: ModHost["Service"]["dispatch"] = async ({ event, e, core, signal, only }) => {
+    await startedUp.promise;
     // A mod that is starting registers in moments, or is given up on after ten seconds.
     await Promise.all([...running.values()].map((mod) => mod.settled.promise));
     // By id, so a mod that was edited keeps its place.
@@ -403,11 +415,19 @@ const make = Effect.gen(function* () {
   };
 
   yield* fs.makeDirectory(uiModDataDir, { recursive: true }).pipe(Effect.ignore({ log: true }));
-  yield* mods.list.pipe(Effect.flatMap(reconcile));
-  yield* mods.streamChanges.pipe(
-    Stream.runForEach(reconcile),
+  // While an update hands over, the old server still runs the same mods and writes their values.
+  yield* mods.list.pipe(
+    Effect.flatMap(reconcile),
     Effect.ignoreCause({ log: true }),
-    Effect.forkScoped,
+    Effect.andThen(
+      Effect.sync(() => {
+        started = true;
+        startedUp.resolve();
+      }),
+    ),
+    Effect.andThen(Stream.runForEach(mods.streamChanges, reconcile)),
+    Effect.ignoreCause({ log: true }),
+    forkParked,
   );
   yield* Effect.addFinalizer(() => Effect.sync(() => [...running.values()].forEach(stop)));
 

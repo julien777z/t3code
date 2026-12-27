@@ -27,8 +27,9 @@ An update merges upstream into it through a pull request. Never rebase or force-
 
 1. Install with the pinned Node and pnpm. Run `vp run check:changed upstream/main`, the tests under
    `apps/server/src/modHost`, `uiMods.test.ts`, `uiAudit`, `ws.test.ts`, `runtimeLayer.test.ts`,
-   `ContextHandoff` and `ClaudeAdapter.test.ts`, and the i18n and knip checks. A failure that upstream
-   also has at the merged commit is reported, not fixed here.
+   `ContextHandoff` and `ClaudeAdapter.test.ts`, and the i18n and knip checks. Fix every
+   failure on this branch, one upstream brought too, or merge an earlier upstream commit that
+   passes. If neither works, hold the pull request and ask.
 2. Start the merged build with its own data folder and ports (`vp run dev --home-dir <new folder>`),
    never against `~/.t3/userdata`. In a thread on Haiku, ask for a mod with a panel, a strip, a
    background and code that rewrites one Bash command and refuses another. Check that:
@@ -36,11 +37,13 @@ An update merges upstream into it through a pull request. Never rebase or force-
    - the panel's button reaches its code, and the background and strip show;
    - the rewritten command runs, the refused one does not, and the thread says so;
    - `t3_ui_audit` reports nothing the mod caused.
-3. When upstream or the resolution touched `apps/mobile` or `apps/mobile-nitro`, run that app on an
-   Android emulator (`test-t3-mobile`). Open the thread list, a thread and Review. Type checks do not
+3. When upstream or the resolution touched `apps/mobile`, `apps/mobile-nitro`, or the
+   `client-runtime`, `contracts` or `shared` packages they use, run the phone apps on an Android
+   emulator (`test-t3-mobile`). Open the thread list, a thread and Review. Type checks do not
    catch a screen registered twice, which stops the app from starting.
+4. Commit the merge once this passes, conflicts or not: the script leaves it uncommitted.
 
-Fix what broke on this branch. Stop the servers and delete the data folder after.
+Stop the servers and delete the data folder after.
 
 ## Finish
 
