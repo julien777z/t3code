@@ -73,6 +73,15 @@ describe("UiModService", () => {
           revision: second.revision,
           decision: "decline",
         });
+        // The agent goes on from what was declined, so its next edit is refused.
+        const refused = yield* mods
+          .propose({
+            id: "checklist",
+            draft: { ...CHECKLIST, name: "Harvest checklist", css: "p { color: red; }" },
+            replaces: second.revision,
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.message, "declined your last edit");
         const declined = yield* only(mods);
         assert.isNull(declined.pending);
         assert.strictEqual(declined.approved?.name, "Planting checklist");

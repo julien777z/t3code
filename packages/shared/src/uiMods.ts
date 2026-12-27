@@ -89,6 +89,6 @@ export const UI_MOD_GUIDE = [
   ...THEME_CSS_HOOKS.map((hook) => `- ${hook.selector}: ${hook.styles}`),
   "",
   "Every edit waits for the user. Work in this order: propose the mod with `t3_mod_set`, check it with `t3_ui_audit` and `mods`, fix what it finds by proposing it again, then tell the user it is ready to approve. They see it, compare it with the last version and approve or decline it. Until then clients show the last approved version. Never write mod files yourself: content nobody approved is not shown.",
-  "Read the mod again before each edit: the user may have declined your last one, and what they declined must not come back. Setting a mod replaces its whole content, except that its image stays while `background` does. To turn a mod on or off, or delete it, propose that with `t3_mod_change`.",
+  "To change a mod, pass the `revision` you last read or were given. If the user declined your last edit it no longer matches, and you read the mod again. Setting a mod replaces its whole content, except that its image stays while `background` does. To turn a mod on or off, or delete it, propose that with `t3_mod_change`.",
   "The user can switch and delete mods themselves in Settings > Mods, or with `t3 mods disable` on the server.",
 ].join("\n");

@@ -1,6 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { uiModDiffLines } from "./uiMods.ts";
+import { uiModDiffLines, uiModSources } from "./uiMods.ts";
+
+describe("uiModSources", () => {
+  it("shows both versions whole when comparing them would take too long", () => {
+    const page = (word: string) =>
+      Array.from({ length: 16_000 }, (_, line) => `<p>${word} ${(line * 7919) % 16_001}</p>`).join(
+        "\n",
+      );
+    const version = (html: string) => ({ name: "Beds", panel: { title: "Beds", html } });
+    const sources = uiModSources({
+      approved: version(page("sow")),
+      pending: {
+        kind: "content",
+        revision: "a".repeat(64),
+        at: "2030-01-01T00:00:00.000Z",
+        version: version(page("reap")),
+      },
+    } as Parameters<typeof uiModSources>[0]);
+    expect(sources.map(({ name }) => name)).toEqual(["before/panel.html", "after/panel.html"]);
+  });
+});
 
 describe("uiModDiffLines", () => {
   it("cuts a one-line page to the part that changed", () => {

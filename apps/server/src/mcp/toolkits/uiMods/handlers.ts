@@ -35,7 +35,7 @@ export const layer = McpToolAccess.toLayer(UiModsToolkit, {
       if (id !== undefined && found === undefined) {
         return yield* refused(`There is no mod named "${id}".`);
       }
-      const newest = found?.pending?.version ?? found?.approved;
+      const newest = UiMods.newestVersion(found);
       return {
         mods: mods.map(({ approved, pending, ...mod }) => {
           const version = pending?.version ?? approved;
@@ -47,25 +47,33 @@ export const layer = McpToolAccess.toLayer(UiModsToolkit, {
             parts: partsOf(version),
           };
         }),
-        ...(newest ? { mod: draftOf(newest) } : {}),
+        ...(newest ? { mod: draftOf(newest), revision: UiMods.versionRevision(newest) } : {}),
         guide: UI_MOD_GUIDE,
       };
     }),
   ),
-  t3_mod_set: McpToolAccess.writesEnvironment(({ id, backgroundImage, ...draft }, check) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const mods = yield* UiMods.UiModService;
-      yield* check;
-      const { waits } = yield* mods
-        .propose({ id, draft, imagePath: backgroundImage, threadId: scope.thread?.threadId })
-        .pipe(Effect.mapError(refusal));
-      return {
-        id,
-        waitsForApproval: waits,
-        next: waits ? WAITING : "This is what the user already approved, so nothing changed.",
-      };
-    }),
+  t3_mod_set: McpToolAccess.writesEnvironment(
+    ({ id, backgroundImage, revision: replaces = null, ...draft }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const mods = yield* UiMods.UiModService;
+        yield* check;
+        const { waits, revision } = yield* mods
+          .propose({
+            id,
+            draft,
+            imagePath: backgroundImage,
+            threadId: scope.thread?.threadId,
+            replaces,
+          })
+          .pipe(Effect.mapError(refusal));
+        return {
+          id,
+          revision,
+          waitsForApproval: waits,
+          next: waits ? WAITING : "This is what the user already approved, so nothing changed.",
+        };
+      }),
   ),
   t3_mod_change: McpToolAccess.writesEnvironment(({ id, change }, check) =>
     Effect.gen(function* () {

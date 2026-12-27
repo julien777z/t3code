@@ -105,7 +105,7 @@ export function uiModParts(mod: UiModView): ReadonlyArray<UiModPart> {
 
 /** One file's worth of what an edit changes, for a person to compare. */
 export interface UiModSource {
-  readonly name: "details.json" | "styles.css" | "panel.html" | "strip.html";
+  readonly name: string;
   readonly before: string;
   readonly after: string;
 }
@@ -125,6 +125,12 @@ const detailsOf = (version: UiModVersion | null | undefined) =>
       )
     : "";
 
+/** Comparing two long files that share little can take minutes. */
+const COMPARE_LIMIT_MS = 300;
+
+const isComparable = ({ name, before, after }: UiModSource) =>
+  structuredPatch(name, name, before, after, "", "", { timeout: COMPARE_LIMIT_MS }) !== undefined;
+
 /** Everything a waiting edit changes, whole and unformatted, so nothing in it goes unseen. */
 export function uiModSources({ approved, pending }: UiModReview): ReadonlyArray<UiModSource> {
   const next = pending?.version;
@@ -135,7 +141,15 @@ export function uiModSources({ approved, pending }: UiModReview): ReadonlyArray<
     { name: "panel.html", before: approved?.panel?.html ?? "", after: next.panel?.html ?? "" },
     { name: "strip.html", before: approved?.strip?.html ?? "", after: next.strip?.html ?? "" },
   ];
-  return sources.filter(({ before, after }) => before !== after);
+  return sources.flatMap((source) => {
+    const { name, before, after } = source;
+    if (before === after) return [];
+    if (before === "" || after === "" || isComparable(source)) return [source];
+    return [
+      { name: `before/${name}`, before, after: "" },
+      { name: `after/${name}`, before: "", after },
+    ];
+  });
 }
 
 export interface UiModDiffLine {

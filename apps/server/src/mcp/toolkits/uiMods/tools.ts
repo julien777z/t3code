@@ -52,6 +52,8 @@ const ModsReadTool = Tool.make("t3_mods_read", {
       }),
     ),
     mod: Schema.optionalKey(UiModDraft),
+    /** What `mod` is, for `t3_mod_set` to replace. */
+    revision: Schema.optionalKey(UiModRevision),
     guide: Schema.String,
   }),
 })
@@ -65,6 +67,12 @@ const ModSetTool = Tool.make("t3_mod_set", {
     "Propose a panel, strip, CSS tweak or background for T3 Code itself, only when the user asks. Creates mod `id` or replaces its content whole. The user approves each edit in T3 Code; until then clients keep the last approved version. Check the draft with `t3_ui_audit` before you ask them. Live full-access or default caller thread only.",
   parameters: Schema.Struct({
     id: UiModId,
+    revision: Schema.optionalKey(
+      UiModRevision.annotate({
+        description:
+          "To change an existing mod: its `revision` from `t3_mods_read` or your last `t3_mod_set`.",
+      }),
+    ),
     ...uiModDraftFields,
     backgroundImage: Schema.optionalKey(
       Schema.String.annotate({
@@ -72,7 +80,7 @@ const ModSetTool = Tool.make("t3_mod_set", {
       }),
     ),
   }),
-  success: Proposed,
+  success: Schema.Struct({ ...Proposed.fields, revision: UiModRevision }),
 })
   .annotate(Tool.Title, "Propose a mod")
   .annotate(Tool.Destructive, false);

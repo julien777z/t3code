@@ -232,7 +232,13 @@ export interface UiModProposeInput {
   /** The background's image. Without it, the one the mod has. */
   readonly imagePath?: string | undefined;
   readonly threadId?: ThreadId | undefined;
+  /** The content this edit started from, or null for a new mod. Without it, any content. */
+  readonly replaces?: UiModRevision | null | undefined;
 }
+
+/** The newest content of a mod: what waits, or else what is approved. */
+export const newestVersion = (mod: StoredUiMod | undefined) =>
+  mod?.pending?.version ?? mod?.approved ?? null;
 
 /**
  * Changes to the mods in one folder. Agents propose; a person's own switch and delete apply at
@@ -342,7 +348,7 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
   });
 
   const propose = Effect.fn("uiMods.propose")(function* (input: UiModProposeInput) {
-    const { id, draft, imagePath, threadId } = input;
+    const { id, draft, imagePath, threadId, replaces } = input;
     if (!draft.css?.trim() && !draft.background && !draft.panel && !draft.strip) {
       return yield* uiModFailure(id, "Give the mod css, background, panel or strip.");
     }
@@ -360,6 +366,15 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
         const current = mods.find((mod) => mod.id === id);
         if (current === undefined && mods.length >= MAX_MODS) {
           return yield* uiModFailure(id, `There are already ${MAX_MODS} mods. Delete one first.`);
+        }
+        const newest = newestVersion(current);
+        if (replaces !== undefined && replaces !== (newest && versionRevision(newest))) {
+          return yield* uiModFailure(
+            id,
+            newest === null
+              ? "This mod is gone: the user declined or deleted it. Ask before you propose it again, without `revision`."
+              : "This is not the mod's current content: the user declined your last edit, or something else changed it. Read it with `t3_mods_read` and pass its `revision`. Leave out what they declined.",
+          );
         }
         const { background, ...rest } = draft;
         const imageName =
