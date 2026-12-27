@@ -74,7 +74,7 @@ export interface StoredUiMod {
   readonly pending: UiModRecord["pending"];
 }
 
-export const sha256 = (data: string | Uint8Array) =>
+const sha256 = (data: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(data).digest("hex");
 
 // The schema writes its fields in one order, so equal versions have equal text.

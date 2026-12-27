@@ -1,8 +1,9 @@
-import { UiModId } from "@t3tools/contracts/uiMod";
+import { type UiModError, UiModId } from "@t3tools/contracts/uiMod";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Argument from "effect/cli/Argument";
+import * as CliError from "effect/cli/CliError";
 import * as Command from "effect/cli/Command";
 
 import { makeUiModStore, readUiMods } from "../uiMods.ts";
@@ -10,6 +11,16 @@ import { baseDirFlag } from "./config.ts";
 import { resolveSettingsPaths } from "./theme.ts";
 
 const modId = Argument.String("id").pipe(Argument.withSchema(UiModId));
+
+// Without a cause, the message is the whole story: print it, not a stack.
+const printRefusal = {
+  UiModError: (error: UiModError) =>
+    Effect.fail(
+      error.cause === undefined
+        ? new CliError.UserError({ cause: error, userMessage: error.message })
+        : error,
+    ),
+};
 
 // Works on the files, so it can undo a mod while no client is usable or no server runs.
 const modPaths = (baseDir: Option.Option<string>) =>
@@ -57,7 +68,7 @@ const switchCommand = (name: "enable" | "disable") =>
         yield* Console.log(
           `${Option.getOrElse(id, () => "All mods")}: ${name === "enable" ? "on" : "off"}.`,
         );
-      }),
+      }).pipe(Effect.catchTags(printRefusal)),
     ),
   );
 
@@ -68,7 +79,7 @@ const deleteCommand = Command.make("delete", { baseDir: baseDirFlag, id: modId }
       const store = yield* makeUiModStore(yield* modPaths(baseDir));
       yield* store.delete(id);
       yield* Console.log(`Deleted ${id}.`);
-    }),
+    }).pipe(Effect.catchTags(printRefusal)),
   ),
 );
 
