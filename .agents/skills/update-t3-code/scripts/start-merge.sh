@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Starts a branch that merges the newest upstream T3 Code into this fork. Stops on conflicts, for
+# the caller to resolve. Run it from anywhere in a clean checkout of the fork.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+record=.agents/skills/update-t3-code/upstream-commit
+upstream=https://github.com/pingdotgg/t3code.git
+
+[[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash your changes first." >&2; exit 1; }
+git remote get-url upstream >/dev/null 2>&1 || git remote add upstream "$upstream"
+git fetch --quiet origin main
+git fetch --quiet upstream main
+
+last="$(git show "origin/main:$record")"
+next="$(git rev-parse upstream/main)"
+git merge-base --is-ancestor "$last" "$next" || {
+  echo "Upstream no longer contains $last. Find out why before merging." >&2
+  exit 1
+}
+if [[ "$last" == "$next" ]]; then
+  echo "Already up to date with upstream $next."
+  exit 0
+fi
+
+git switch --no-track --create "update-t3-code-${next:0:10}" origin/main
+# Squash merges drop upstream's history from main, though main holds the content of $last. This
+# records that, so conflicts settled in earlier updates do not come back.
+if ! git merge-base --is-ancestor "$last" HEAD; then
+  git merge --quiet --strategy ours --message "Record upstream T3 Code $last as merged" "$last"
+fi
+
+echo "$(git rev-list --count "$last..$next") upstream commits: $last..$next"
+echo "Changed on both sides:"
+comm -12 <(git diff --name-only "$last" HEAD | sort) <(git diff --name-only "$last" "$next" | sort)
+git merge --no-commit --no-ff "$next" || echo "Resolve the conflicts above."
+echo "$next" >"$record"
+git add "$record"
