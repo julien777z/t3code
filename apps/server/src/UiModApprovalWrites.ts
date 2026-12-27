@@ -1,7 +1,24 @@
-import type { UiModDecideInput } from "@t3tools/contracts/uiMod";
+import type { UiModDecideInput, UiModId, UiModRevision } from "@t3tools/contracts/uiMod";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 
-import { type UiModService, uiModFailure, versionRevision } from "./uiMods.ts";
+import {
+  encodeApprovals,
+  NOT_SAVED,
+  readApprovals,
+  type UiModPaths,
+  type UiModService,
+  uiModFailure,
+  versionRevision,
+} from "./uiMods.ts";
+
+const recordApproval = (paths: UiModPaths, id: UiModId, revision: UiModRevision) =>
+  encodeApprovals({ ...readApprovals(paths.uiModApprovalsPath), [id]: revision }).pipe(
+    Effect.flatMap((contents) =>
+      writeFileStringAtomically({ filePath: paths.uiModApprovalsPath, contents }),
+    ),
+    Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
+  );
 
 /**
  * Records a person's answer to an agent's edit. Only the client RPC that a person's session calls
@@ -33,7 +50,7 @@ export const decideUiMod = Effect.fn("UiModApprovalWrites.decide")(function* (
         yield* store.checkCss(id, pending.version, yield* store.read);
         // The record first. A crash before the approval leaves content that is not approved.
         yield* store.write({ id, enabled: true, approved: pending.version, pending: null });
-        yield* store.writeApproval(id, versionRevision(pending.version));
+        yield* recordApproval(store.paths, id, versionRevision(pending.version));
       }),
     ),
   );

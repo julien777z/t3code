@@ -1942,7 +1942,7 @@ function ThreadDetailBody(
                 : "absolute inset-0 bg-screen"
             }
           />
-          <UiModBackground environmentId={props.environmentId} area="conversation" />
+          <UiModBackground environmentId={props.environmentId} />
           <RenderErrorBoundary
             key={selectedThreadKey}
             resetKeys={[props.threadCwd]}

@@ -95,6 +95,16 @@ describe("UiModService", () => {
         assert.isNull(changed.approved);
         assert.include(changed.pending?.version?.panel?.html, "weeds");
         assert.isNull(UiMods.readUiModVersion(config, "checklist", revision));
+
+        // An agent cannot make the changed mod go away. Declining it does.
+        const refused = yield* Effect.flip(mods.proposeChange({ id: "checklist", kind: "delete" }));
+        assert.include(refused.message, "changed after the user approved it");
+        yield* decideUiMod(mods, {
+          id: "checklist",
+          revision: changed.pending!.revision,
+          decision: "decline",
+        });
+        assert.deepEqual(yield* mods.list, []);
       }),
     ),
   );
@@ -104,6 +114,11 @@ describe("UiModService", () => {
       Effect.gen(function* () {
         const { revision } = yield* mods.propose({ id: "checklist", draft: CHECKLIST });
         yield* approve(mods, revision);
+        yield* mods.proposeChange({ id: "checklist", kind: "off" });
+        yield* mods.setEnabled({ id: "checklist", enabled: false });
+        assert.isNull((yield* only(mods)).pending);
+        yield* mods.setEnabled({ id: "checklist", enabled: true });
+
         yield* mods.proposeChange({ id: "checklist", kind: "delete" });
         const waiting = yield* only(mods);
         assert.isTrue(waiting.enabled);

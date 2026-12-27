@@ -160,6 +160,17 @@ Each environment hashes the value into its own database record and keeps indepen
 signing keys, and revocation state. Normal credentials always take precedence: a rejected normal
 credential never falls back to the reusable dev credential.
 
+## Mods need a person's approval
+
+An agent's edit to a mod ([mods](../user/mods.md)) waits until a person approves that exact content. The record in `<state>/ui-mods/<id>.json` holds the approved and the waiting version. The approval, the SHA-256 of the approved content, is in `<state>/ui-mod-approvals.json`, outside the folder agents are told about. A record whose approved content does not match its approval counts as waiting, so editing the file by hand turns a mod off rather than changing it.
+
+- Only `uiMods.decide` records an approval. It needs `terminal:operate`, because approving a mod runs its script and applies its CSS. `t3code/no-layout-command-approval-writes` keeps `UiModApprovalWrites` out of everything but `ws.ts`, and the MCP tools and `t3 mods` cannot approve.
+- A decision names the revision on screen. If the agent replaced the edit meanwhile, it is refused.
+- Pages and images are served by exact revision, never by mod id alone, so a preview cannot turn into something else.
+- This is consent, not a barrier. A full-access agent runs as the server's user and can write both files, as it can `settings.json`.
+
+Mod pages run in an iframe with `sandbox="allow-scripts"` and a CSP that blocks every load. Two ways out remain in Chromium: a page can navigate its own frame to an address, and WebRTC ignores CSP. Deleting `RTCPeerConnection` does not help, because a nested `srcdoc` frame has a fresh one. A page can therefore send out what it was given, which is why the bridge hands it only the thread's title, project, branch and status, never messages, and why Review shows the code.
+
 ## The environment is the filesystem boundary
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading

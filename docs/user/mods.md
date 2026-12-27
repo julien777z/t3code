@@ -1,0 +1,41 @@
+# Mods
+
+Ask an agent to change T3 Code itself, and it writes a mod: a panel, a strip above the message box, a style tweak or a background picture. For example:
+
+- "Add a panel to T3 Code that lists my three open releases and what blocks each."
+- "Put a 40 pixel strip above the message box with today's on-call person."
+- "Use ~/Pictures/garden.png as T3 Code's background, dim enough to read text."
+- "Give my own messages rounder corners in T3 Code."
+
+The agent needs a thread in **Full access** mode. It can look at T3 Code with the mod on before you do, and it checks for unreadable text, covered controls and errors.
+
+## Approve every edit
+
+An agent only proposes. Nothing it writes shows up until you approve it, and that holds for every later edit too: the version you approved stays while a new one waits.
+
+1. Choose **Review** in the thread, or in **Settings → Mods**.
+2. Look at the preview and at what changed.
+3. Choose **Approve** or **Decline**.
+
+Turning a mod off and deleting it are edits as well when an agent asks for them. When you do either yourself in **Settings → Mods**, it applies at once.
+
+A page in a mod runs its own script, kept apart from T3 Code. It sees the thread's title, project, branch and status, and it can put text in your message box, which it never sends. Read the code before you approve a mod you didn't expect. An agent with full access runs as you on that machine, so approval guards against surprises, not against an agent that sets out to get around it.
+
+## Where mods show
+
+Mods belong to an environment. Panels and strips show in that environment's threads on every device. Styles, and backgrounds on web and desktop, come from the server that serves the app, as [environment themes](./appearance.md#environment-themes) do.
+
+The phone apps show panels (from the thread's menu), strips, and backgrounds behind the conversation. They have no styles and no background behind the thread list.
+
+## If a mod gets in the way
+
+Add `?ui-mods=off` to the address to load T3 Code without mods, or run this on the server's machine:
+
+```bash
+t3 mods list
+t3 mods disable              # Every mod
+t3 mods disable garden-plan  # One mod
+t3 mods delete garden-plan
+```
+
+These work without a running server. `t3 mods enable` turns a mod you approved back on.

@@ -1,4 +1,4 @@
-import { uiModBackgroundFor } from "@t3tools/client-runtime/ui-mods";
+import { uiModConversationBackground } from "@t3tools/client-runtime/ui-mods";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Image, View } from "react-native";
 
@@ -7,12 +7,12 @@ import { useShownUiMods } from "../../state/ui-mods";
 
 const RESIZE_MODES = { cover: "cover", contain: "contain", tile: "repeat" } as const;
 
-/** A mod's image behind an area, under a veil of the screen's own color. */
-export function UiModBackground(props: {
-  readonly environmentId: EnvironmentId | null;
-  readonly area: "conversation" | "sidebar";
-}) {
-  const background = uiModBackgroundFor(useShownUiMods(props.environmentId), props.area);
+/**
+ * A mod's image behind the conversation, under a veil of the screen's own color. The thread list
+ * has none: its rows are opaque, so that their swipe actions stay hidden behind them.
+ */
+export function UiModBackground(props: { readonly environmentId: EnvironmentId | null }) {
+  const background = uiModConversationBackground(useShownUiMods(props.environmentId));
   const asset = useAssetUrlState(
     background === null ? null : props.environmentId,
     background === null

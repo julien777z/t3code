@@ -1,21 +1,29 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
-import { newestUiModVersion, uiModSources } from "@t3tools/client-runtime/ui-mods";
+import {
+  newestUiModVersion,
+  uiModDiffLines,
+  uiModReviewImages,
+  type UiModSource,
+  uiModSources,
+} from "@t3tools/client-runtime/ui-mods";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { UiMod, UiModId, UiModReview } from "@t3tools/contracts/uiMod";
+import type { UiMod, UiModId, UiModReview, UiModRevision } from "@t3tools/contracts/uiMod";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Image, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { cn } from "../../lib/cn";
+import { useAssetUrlState } from "../../state/assets";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useUiMods } from "../../state/ui-mods";
@@ -133,15 +141,21 @@ function ReviewBody(props: {
             </View>
           ) : null,
         )}
+        {uiModReviewImages(mod).map(({ when, revision }) => (
+          <View key={revision} className="gap-2">
+            <Text className="font-t3-medium text-foreground">
+              {when === "now"
+                ? gt`Background now`
+                : when === "after"
+                  ? gt`Background after`
+                  : gt`Background`}
+            </Text>
+            <ReviewImage environmentId={environmentId} modId={id} revision={revision} />
+          </View>
+        ))}
         {problem ? <Text className="text-danger-foreground">{problem}</Text> : null}
         {review && loaded
-          ? uiModSources(review).map(({ name, before, after }) => (
-              <View key={name} className="gap-2">
-                <Text className="font-t3-medium text-foreground">{name}</Text>
-                {before ? <Source label={gt`Now`} text={before} /> : null}
-                <Source label={after ? (before ? gt`After` : gt`New`) : gt`Removed`} text={after} />
-              </View>
-            ))
+          ? uiModSources(review).map((source) => <SourceDiff key={source.name} source={source} />)
           : null}
       </ScrollView>
       <View
@@ -164,15 +178,65 @@ function ReviewBody(props: {
   );
 }
 
-function Source(props: { readonly label: string; readonly text: string }) {
+function ReviewImage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly modId: UiModId;
+  readonly revision: UiModRevision;
+}) {
+  const gt = useGT();
+  const [failed, setFailed] = useState(false);
+  const asset = useAssetUrlState(props.environmentId, {
+    _tag: "ui-mod-background",
+    modId: props.modId,
+    revision: props.revision,
+  });
+  if (failed || asset._tag === "Failure") {
+    return (
+      <Text className="text-danger-foreground">
+        <T>The image could not be shown.</T>
+      </Text>
+    );
+  }
   return (
-    <View className="gap-1 rounded-xl bg-card p-3">
-      <Text className="text-foreground-muted text-xs">{props.label}</Text>
-      {props.text ? (
-        <Text selectable className="font-mono text-foreground text-xs">
-          {props.text}
-        </Text>
+    <View className="h-52 overflow-hidden rounded-xl border border-border">
+      {asset._tag === "Success" ? (
+        <Image
+          source={{ uri: asset.url }}
+          resizeMode="contain"
+          className="flex-1"
+          accessibilityLabel={gt`Background image`}
+          accessibilityIgnoresInvertColors
+          onError={() => setFailed(true)}
+        />
       ) : null}
+    </View>
+  );
+}
+
+const DIFF_MARKS = { same: " ", removed: "−", added: "+", skipped: " " } as const;
+
+function SourceDiff({ source }: { readonly source: UiModSource }) {
+  return (
+    <View className="gap-2">
+      <Text className="font-t3-medium text-foreground">{source.name}</Text>
+      <View className="rounded-xl bg-card p-3">
+        {uiModDiffLines(source).map(({ index, kind, text }) => (
+          <Text
+            key={index}
+            selectable
+            className={cn(
+              "font-mono text-xs",
+              kind === "removed"
+                ? "text-danger-foreground"
+                : kind === "added"
+                  ? "text-foreground"
+                  : "text-foreground-muted",
+            )}
+          >
+            {`${DIFF_MARKS[kind]} ${text}`}
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }

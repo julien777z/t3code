@@ -56,7 +56,7 @@ const encodeRecord = Schema.encodeEffect(fromJsonStringPretty(UiModRecord));
 const encodeVersion = Schema.encodeSync(Schema.fromJsonString(UiModVersion));
 const Approvals = Schema.Record(Schema.String, Schema.String);
 const decodeApprovals = Schema.decodeUnknownExit(Schema.fromJsonString(Approvals));
-const encodeApprovals = Schema.encodeEffect(fromJsonStringPretty(Approvals));
+export const encodeApprovals = Schema.encodeEffect(fromJsonStringPretty(Approvals));
 const isModId = Schema.is(UiModId);
 
 /** Where mods live. The approvals sit outside the folder that holds what they approve. */
@@ -86,7 +86,8 @@ const changeRevision = (kind: UiModChangeKind, approved: UiModVersion): UiModRev
 export const uiModFailure = (modId: string, message: string, cause?: unknown) =>
   new UiModError({ modId, message, ...(cause === undefined ? {} : { cause }) });
 
-const NOT_SAVED = "The mod could not be saved. Check that the server's state folder is writable.";
+export const NOT_SAVED =
+  "The mod could not be saved. Check that the server's state folder is writable.";
 
 function viewOf(version: UiModVersion, withCss: boolean): UiModView {
   const { name, description, css, background, panel, strip } = version;
@@ -115,7 +116,7 @@ export function clientUiMod(mod: StoredUiMod, withCss: boolean): UiMod {
   };
 }
 
-const readApprovals = (approvalsPath: string): Readonly<Record<string, string>> => {
+export const readApprovals = (approvalsPath: string): Readonly<Record<string, string>> => {
   const raw = readThemeFileGuarded(approvalsPath, MAX_APPROVALS_BYTES);
   const decoded = raw === null ? null : decodeApprovals(raw);
   return decoded !== null && Exit.isSuccess(decoded) ? decoded.value : {};
@@ -245,7 +246,10 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
   const read = readUiMods(paths).pipe(Effect.provideContext(services));
 
   /** Runs one change at a time, across processes, then drops images nothing uses. */
-  const locked = <A>(id: string, change: Effect.Effect<A, UiModError>) =>
+  const locked = <A>(
+    id: string,
+    change: Effect.Effect<A, UiModError, FileSystem.FileSystem | Path.Path>,
+  ) =>
     acquireThemePublishLock(paths.uiModsDir, id).pipe(
       Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
       Effect.andThen(change),
@@ -278,9 +282,9 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
       Effect.mapError((cause) => uiModFailure(id, NOT_SAVED, cause)),
     );
 
-  const writeApproval = (id: UiModId, revision: UiModRevision | null) => {
-    const { [id]: _previous, ...others } = readApprovals(paths.uiModApprovalsPath);
-    return encodeApprovals(revision === null ? others : { ...others, [id]: revision }).pipe(
+  const forgetApproval = (id: UiModId) => {
+    const { [id]: _forgotten, ...others } = readApprovals(paths.uiModApprovalsPath);
+    return encodeApprovals(others).pipe(
       Effect.flatMap((contents) =>
         writeFileStringAtomically({ filePath: paths.uiModApprovalsPath, contents }),
       ),
@@ -293,7 +297,7 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
   const erase = (id: UiModId) =>
     fs.remove(path.join(paths.uiModsDir, `${id}${RECORD_SUFFIX}`), { force: true }).pipe(
       Effect.mapError((cause) => uiModFailure(id, "The mod could not be deleted.", cause)),
-      Effect.andThen(writeApproval(id, null)),
+      Effect.andThen(forgetApproval(id)),
     );
 
   const find = Effect.fnUntraced(function* (id: UiModId) {
@@ -306,8 +310,11 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
     version: UiModVersion,
     mods: ReadonlyArray<StoredUiMod>,
   ) {
-    const live = mods.filter((mod) => mod.id !== id).map((mod) => mod.approved?.css);
-    const bytes = [...live, version.css].reduce(
+    // Waiting CSS counts too: clients receive it with the rest.
+    const others = mods.flatMap((mod) =>
+      mod.id === id ? [] : [mod.approved?.css, mod.pending?.version?.css],
+    );
+    const bytes = [...others, version.css].reduce(
       (sum, css) => sum + Buffer.byteLength(css ?? ""),
       0,
     );
@@ -409,6 +416,13 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
           if (kind !== "delete") {
             return yield* uiModFailure(id, "The mod is still waiting to be approved.");
           }
+          // Its file was edited after someone approved it, so what becomes of it is theirs to say.
+          if (Object.hasOwn(readApprovals(paths.uiModApprovalsPath), id)) {
+            return yield* uiModFailure(
+              id,
+              "The mod's file changed after the user approved it. Ask them to delete it in Settings > Mods.",
+            );
+          }
           yield* erase(id);
           return { waits: false };
         }
@@ -444,7 +458,15 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
         }
         yield* Effect.forEach(
           mods.filter((mod) => mod.approved !== null && mod.enabled !== input.enabled),
-          (mod) => write({ ...mod, enabled: input.enabled }),
+          (mod) => {
+            // The user did what an agent was still asking for.
+            const answered = mod.pending?.kind === (input.enabled ? "on" : "off");
+            return write({
+              ...mod,
+              enabled: input.enabled,
+              pending: answered ? null : mod.pending,
+            });
+          },
           { discard: true },
         );
       }),
@@ -458,8 +480,8 @@ export const makeUiModStore = Effect.fn("uiMods.makeStore")(function* (paths: Ui
     proposeChange,
     setEnabled,
     delete: remove,
-    /** For `UiModApprovalWrites` alone. */
-    internals: { locked, read, find, write, writeApproval, erase, checkCss },
+    /** For `UiModApprovalWrites` alone. None of these can record an approval. */
+    internals: { paths, locked, read, find, write, erase, checkCss },
   };
 });
 

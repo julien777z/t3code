@@ -1,4 +1,10 @@
-import { newestUiModVersion, uiModSources } from "@t3tools/client-runtime/ui-mods";
+import {
+  newestUiModVersion,
+  uiModDiffLines,
+  uiModReviewImages,
+  type UiModSource,
+  uiModSources,
+} from "@t3tools/client-runtime/ui-mods";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
@@ -6,18 +12,20 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { UiMod, UiModReview } from "@t3tools/contracts/uiMod";
+import type { UiMod, UiModId, UiModReview, UiModRevision } from "@t3tools/contracts/uiMod";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Image, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { useUiMods } from "../../state/uiMods.ts";
 import { Button } from "../../ui/Button.tsx";
+import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -147,24 +155,27 @@ function ReviewBody(props: {
             </View>
           ) : null,
         )}
+        {uiModReviewImages(mod).map(({ when, revision }) => (
+          <View key={revision} layout={{ gap: 8 }}>
+            <Text fontSize={15} color={theme.foreground}>
+              {m(
+                when === "now"
+                  ? msg("Background now")
+                  : when === "after"
+                    ? msg("Background after")
+                    : msg("Background"),
+              )}
+            </Text>
+            <ReviewImage environmentId={environmentId} modId={id} revision={revision} />
+          </View>
+        ))}
         {problem === null ? null : (
           <Text fontSize={15} color={theme.danger}>
             {problem}
           </Text>
         )}
         {review && loaded
-          ? uiModSources(review).map(({ name, before, after }) => (
-              <View key={name} layout={{ gap: 8 }}>
-                <Text fontSize={15} color={theme.foreground}>
-                  {name}
-                </Text>
-                {before ? <Source label={m(msg("Now"))} text={before} /> : null}
-                <Source
-                  label={m(after ? (before ? msg("After") : msg("New")) : msg("Removed"))}
-                  text={after}
-                />
-              </View>
-            ))
+          ? uiModSources(review).map((source) => <SourceDiff key={source.name} source={source} />)
           : null}
         <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 12 }}>
           <Button
@@ -184,18 +195,59 @@ function ReviewBody(props: {
   );
 }
 
-function Source(props: { readonly label: string; readonly text: string }) {
+function ReviewImage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly modId: UiModId;
+  readonly revision: UiModRevision;
+}) {
+  const m = useMessages();
   const theme = useTheme();
-  return (
-    <View layout={{ padding: 12, gap: 4 }} style={{ background: theme.card, cornerRadius: 12 }}>
-      <Text fontSize={12} color={theme.muted}>
-        {props.label}
+  const asset = useAssetUrlState(props.environmentId, {
+    _tag: "ui-mod-background",
+    modId: props.modId,
+    revision: props.revision,
+  });
+  if (asset._tag === "Failure") {
+    return (
+      <Text fontSize={15} color={theme.danger}>
+        {m(msg("The image could not be shown."))}
       </Text>
-      {props.text ? (
-        <Text fontSize={12} color={theme.foreground}>
-          {props.text}
-        </Text>
+    );
+  }
+  return (
+    <View
+      layout={{ height: 208, borderWidth: 1 }}
+      style={{ borderColor: theme.border, cornerRadius: 12 }}
+    >
+      {asset._tag === "Success" ? (
+        <Image image={imageLoaderFor(asset.url)} resizeMode="contain" layout={{ flex: 1 }} />
       ) : null}
+    </View>
+  );
+}
+
+const DIFF_MARKS = { same: " ", removed: "−", added: "+", skipped: " " } as const;
+
+function SourceDiff({ source }: { readonly source: UiModSource }) {
+  const theme = useTheme();
+  const colors = {
+    same: theme.muted,
+    skipped: theme.muted,
+    removed: theme.danger,
+    added: theme.online,
+  };
+  return (
+    <View layout={{ gap: 8 }}>
+      <Text fontSize={15} color={theme.foreground}>
+        {source.name}
+      </Text>
+      <View layout={{ padding: 12 }} style={{ background: theme.card, cornerRadius: 12 }}>
+        {uiModDiffLines(source).map(({ index, kind, text }) => (
+          <Text key={index} fontSize={12} color={colors[kind]}>
+            {`${DIFF_MARKS[kind]} ${text}`}
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }

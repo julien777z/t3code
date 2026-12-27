@@ -1,17 +1,18 @@
 import { FileDiff } from "@pierre/diffs/react";
 import { parseDiffFromFile } from "@pierre/diffs";
-import { uiModSources } from "@t3tools/client-runtime/ui-mods";
+import { uiModReviewImages, uiModSources } from "@t3tools/client-runtime/ui-mods";
 import {
   atomCommandFailureMessage,
   isAtomCommandInterrupted,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { UiMod, UiModReview } from "@t3tools/contracts/uiMod";
+import type { UiMod, UiModId, UiModReview, UiModRevision } from "@t3tools/contracts/uiMod";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { getMessages, T, useGT, Var } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { useAssetUrlState } from "../assets/assetUrls";
 import { Button } from "../components/ui/button";
 import {
   Dialog,
@@ -152,6 +153,20 @@ function ReviewBody(props: {
             </section>
           ) : null,
         )}
+        {uiModReviewImages(mod).map(({ when, revision }) => (
+          <section key={revision} className="space-y-2">
+            <h3 className="font-medium text-sm">
+              {when === "now" ? (
+                <T>Background now</T>
+              ) : when === "after" ? (
+                <T>Background after</T>
+              ) : (
+                <T>Background</T>
+              )}
+            </h3>
+            <ReviewImage environmentId={environmentId} modId={id} revision={revision} />
+          </section>
+        ))}
         {problem ? (
           <p role="alert" className="text-destructive-foreground text-sm">
             {problem}
@@ -187,6 +202,36 @@ function ReviewBody(props: {
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+function ReviewImage(props: {
+  readonly environmentId: EnvironmentId;
+  readonly modId: UiModId;
+  readonly revision: UiModRevision;
+}) {
+  const gt = useGT();
+  const [failed, setFailed] = useState(false);
+  const asset = useAssetUrlState(props.environmentId, {
+    _tag: "ui-mod-background",
+    modId: props.modId,
+    revision: props.revision,
+  });
+  if (failed || asset._tag === "Failure") {
+    return (
+      <p role="alert" className="text-destructive-foreground text-sm">
+        <T>The image could not be shown.</T>
+      </p>
+    );
+  }
+  if (asset._tag !== "Success") return <div className="h-48 rounded-lg border" />;
+  return (
+    <img
+      src={asset.url}
+      alt={gt`Background image`}
+      className="max-h-72 w-full rounded-lg border object-contain"
+      onError={() => setFailed(true)}
+    />
   );
 }
 

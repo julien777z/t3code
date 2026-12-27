@@ -8,6 +8,7 @@ import type {
   UiModView,
 } from "@t3tools/contracts/uiMod";
 import type { UiModThreadContext } from "@t3tools/shared/uiMods";
+import { structuredPatch } from "diff";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { resolveThreadListStatus } from "./state/threadStatus.ts";
@@ -81,13 +82,12 @@ export function uiModThreadContext(
   };
 }
 
-/** The image behind an area on a phone, where `app` covers both the thread and the thread list. */
-export function uiModBackgroundFor(
+/** The image behind a phone's conversation. */
+export function uiModConversationBackground(
   mods: ReadonlyArray<ShownUiMod>,
-  area: "conversation" | "sidebar",
 ): (NonNullable<UiModView["background"]> & Pick<ShownUiMod, "id" | "revision">) | null {
   const mod = mods.findLast(
-    ({ background }) => background?.area === area || background?.area === "app",
+    ({ background }) => background?.area === "conversation" || background?.area === "app",
   );
   return mod?.background ? { ...mod.background, id: mod.id, revision: mod.revision } : null;
 }
@@ -136,4 +136,74 @@ export function uiModSources({ approved, pending }: UiModReview): ReadonlyArray<
     { name: "strip.html", before: approved?.strip?.html ?? "", after: next.strip?.html ?? "" },
   ];
   return sources.filter(({ before, after }) => before !== after);
+}
+
+export interface UiModDiffLine {
+  /** Its place in the diff. */
+  readonly index: number;
+  readonly kind: "same" | "removed" | "added" | "skipped";
+  readonly text: string;
+}
+
+const LINE_CONTEXT_CHARS = 60;
+
+/** Cuts what a replaced line and its replacement share, as generated pages are often one line. */
+function onlyChangedPart(before: string, after: string): readonly [string, string] {
+  const shortest = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shortest && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < shortest - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  const from = Math.max(0, start - LINE_CONTEXT_CHARS);
+  const cut = (line: string) => {
+    const to = Math.min(line.length, line.length - end + LINE_CONTEXT_CHARS);
+    return `${from > 0 ? "…" : ""}${line.slice(from, to)}${to < line.length ? "…" : ""}`;
+  };
+  return [cut(before), cut(after)];
+}
+
+/** What changed in one source, with the lines around it, for a client without a diff view. */
+export function uiModDiffLines({ name, before, after }: UiModSource): ReadonlyArray<UiModDiffLine> {
+  const result: Array<Omit<UiModDiffLine, "index">> = [];
+  let removed: Array<string> = [];
+  let added: Array<string> = [];
+  const flush = () => {
+    const pairs = removed.length === added.length;
+    const cut = removed.map((line, at) => (pairs ? onlyChangedPart(line, added[at]!) : null));
+    result.push(
+      ...removed.map((text, at) => ({ kind: "removed", text: cut[at]?.[0] ?? text }) as const),
+      ...added.map((text, at) => ({ kind: "added", text: cut[at]?.[1] ?? text }) as const),
+    );
+    removed = [];
+    added = [];
+  };
+  const { hunks } = structuredPatch(name, name, before, after, "", "", { context: 3 });
+  let shownUntil = 1;
+  for (const { oldStart, oldLines, lines } of hunks) {
+    if (oldStart > shownUntil) result.push({ kind: "skipped", text: "…" });
+    shownUntil = oldStart + oldLines;
+    for (const line of lines) {
+      const text = line.slice(1);
+      if (line.startsWith("-")) removed.push(text);
+      else if (line.startsWith("+")) added.push(text);
+      else if (line.startsWith(" ")) {
+        flush();
+        result.push({ kind: "same", text });
+      }
+    }
+    flush();
+  }
+  return result.map((line, index) => ({ ...line, index }));
+}
+
+/** The pictures to compare when an edit sets a background: the new one, and the one it replaces. */
+export function uiModReviewImages({ approved, pending }: Pick<UiMod, "approved" | "pending">) {
+  const next = pending?.version;
+  if (!next?.background) return [];
+  const replaces =
+    approved?.background && approved.background.image !== next.background.image ? approved : null;
+  return [
+    ...(replaces ? [{ when: "now" as const, revision: replaces.revision }] : []),
+    { when: replaces ? ("after" as const) : ("new" as const), revision: next.revision },
+  ];
 }
